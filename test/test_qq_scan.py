@@ -127,7 +127,7 @@ class Test换码通知:
 
         assert 推出去的 == [], f"刷新间隔未到就不该推码，实际推了 {len(推出去的)} 张"
         assert 浏览器.取图次数 == 0, "更不该在用户还没看第一张时就去取第二张"
-        await 会话.关闭()
+        await 会话.close()
 
     async def test_扫到就停不再换码(self):
         推出去的 = []
@@ -228,7 +228,7 @@ class Test失败处理:
         浏览器.换页重开 = 换页卡住
         会话.开始等待(lambda 码: None, 换码通知, lambda exc: 触发.append(exc))
         await asyncio.sleep(0)
-        await 会话.关闭()
+        await 会话.close()
         assert 触发 == [], "主动取消不该走失败分支"
 
 
@@ -236,17 +236,17 @@ class Test关闭:
     async def test_关闭会关掉浏览器并清空(self):
         浏览器 = 假浏览器()
         会话 = _会话(浏览器)
-        await 会话.关闭()
+        await 会话.close()
         assert 浏览器.已关
         assert 会话._浏览器 is None
 
     async def test_重复关闭不报错(self):
         会话 = _会话(假浏览器())
-        await 会话.关闭()
-        await 会话.关闭()
+        await 会话.close()
+        await 会话.close()
 
     async def test_没出码也能关闭(self):
-        await QQ扫码会话("http://侧车:3000", 5).关闭()
+        await QQ扫码会话("http://侧车:3000", 5).close()
 
     async def test_关闭时会话仍在轮询也不报错(self):
         """取消是异步的，立刻关浏览器可能让正在取图的那一下抛连接错误。"""
@@ -263,7 +263,7 @@ class Test关闭:
 
         会话.开始等待(lambda 码: None, 换码通知, lambda exc: None)
         await asyncio.sleep(0)
-        await 会话.关闭()  # 不该抛
+        await 会话.close()  # 不该抛
 
 
 class Test出码:

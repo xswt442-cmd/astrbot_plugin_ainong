@@ -24,7 +24,7 @@ from typing import Any
 import aiohttp
 
 from ..auth.ysdk import YSDK_URL, build_auth_headers
-from ..camp.transport import 营地传输
+from ..camp.transport import CampClient
 from ..log import log_msg
 from .browser import 浏览器会话
 
@@ -57,25 +57,25 @@ async def 换取平台凭据(code: str) -> dict[str, str]:
     async with aiohttp.ClientSession() as 会话:
         async with 会话.post(
             YSDK_URL, headers=build_auth_headers(body, timestamp), data=body.encode("utf-8")
-        ) as 响应:
-            载荷 = json.loads(await 响应.text())
+        ) as response:
+            载荷 = json.loads(await response.text())
 
-    数据 = 载荷.get("data") or {}
-    if 载荷.get("code") != 0 or 数据.get("ret") != 0:
-        raise RuntimeError(f"换票失败：{载荷.get('errmsg') or 数据.get('message') or '未知原因'}")
+    data = 载荷.get("data") or {}
+    if 载荷.get("code") != 0 or data.get("ret") != 0:
+        raise RuntimeError(f"换票失败：{载荷.get('errmsg') or data.get('message') or '未知原因'}")
 
     return {
-        "accessToken": 数据["accessToken"],
-        "openId": 数据["openID"],
-        "payToken": 数据.get("payToken", ""),
-        "refreshToken": 数据.get("refreshToken", ""),
+        "accessToken": data["accessToken"],
+        "openId": data["openID"],
+        "payToken": data.get("payToken", ""),
+        "refreshToken": data.get("refreshToken", ""),
     }
 
 
-async def 登录营地(平台凭据: dict[str, str]) -> dict[str, Any]:
+async def 登录营地(platform_credentials: dict[str, str]) -> dict[str, Any]:
     """平台凭据换营地账号。失败时关掉传输层，不留悬空的连接。"""
-    async with 营地传输() as 传输:
-        return await 传输.登录(平台凭据=平台凭据)
+    async with CampClient() as 传输:
+        return await 传输.login(platform_credentials=platform_credentials)
 
 
 class QQ扫码会话:
@@ -193,7 +193,7 @@ class QQ扫码会话:
 
         raise TimeoutError(f"{self._超时} 秒内没有等到扫码完成")
 
-    async def 关闭(self) -> None:
+    async def close(self) -> None:
         """关掉浏览器与后台任务。可重复调用。"""
         if self._待等 is not None:
             self._待等.cancel()

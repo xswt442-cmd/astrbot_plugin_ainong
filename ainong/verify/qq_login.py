@@ -25,7 +25,7 @@ import sys
 
 from ..auth.browser import 浏览器会话
 from ..auth.qq_login import QQ_LOGIN_URL, QQ_USER_AGENT, 换取平台凭据
-from ..camp.transport import 营地传输
+from ..camp.transport import CampClient
 from .qr_server import 启动, 开浏览器
 
 扫码超时秒 = int(os.environ.get("SCAN_TIMEOUT", "600"))
@@ -75,18 +75,18 @@ async def 刷新二维码直到扫码(会话: 浏览器会话, 二维码路径: 
     raise TimeoutError(f"{扫码超时秒} 秒内没有等到扫码完成")
 
 
-def 保存凭据(平台凭据: dict[str, str], 路径: str) -> None:
+def 保存凭据(platform_credentials: dict[str, str], path: str) -> None:
     """把平台凭据落盘。
 
     accessToken 有效期 60 天，落盘后后续排查不必重新扫码。
     """
-    with open(路径, "w", encoding="utf-8") as f:
-        json.dump(平台凭据, f)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(platform_credentials, f)
     try:
-        os.chmod(路径, 0o600)
+        os.chmod(path, 0o600)
     except OSError:
         pass
-    print(f"凭据已保存到 {路径}（内容不打印）", flush=True)
+    print(f"凭据已保存到 {path}（内容不打印）", flush=True)
 
 
 async def main() -> int:
@@ -117,20 +117,22 @@ async def main() -> int:
         print(f"\n已捕获授权码，长度 {len(code)}", flush=True)
 
     扫码服务.shutdown()
-    平台凭据 = await 换取平台凭据(code)
-    保存凭据(平台凭据, 凭据路径)
+    platform_credentials = await 换取平台凭据(code)
+    保存凭据(platform_credentials, 凭据路径)
 
     步骤(5, "登录营地并取账号信息")
-    async with 营地传输() as 传输:
-        账号 = await 传输.登录(平台凭据=平台凭据)
-        print(f"营地账号 ID：{账号['营地ID']}", flush=True)
-        print(f"令牌长度：{len(账号['令牌'])}", flush=True)
-        print(f"对称密钥长度：{len(账号['对称密钥'])}", flush=True)
+    async with CampClient() as 传输:
+        account = await 传输.login(platform_credentials=platform_credentials)
+        print(f"营地账号 ID：{account['营地ID']}", flush=True)
+        print(f"令牌长度：{len(account['令牌'])}", flush=True)
+        print(f"对称密钥长度：{len(account['对称密钥'])}", flush=True)
 
-        角色列表 = await 传输.取角色列表()
+        角色列表 = await 传输.list_roles()
         print(f"该账号下的游戏角色数：{len(角色列表)}", flush=True)
-        for 角色 in 角色列表:
-            print(f"  - {角色['名称']}（{角色['区服描述']}）角色 ID={角色['角色ID']}", flush=True)
+        for roles in 角色列表:
+            print(
+                f"  - {roles['名称']}（{roles['区服描述']}）角色 ID={roles['角色ID']}", flush=True
+            )
 
     print(f"\n{'=' * 60}")
     print("最小可行性验证通过：QQ 扫码 → 平台凭据 → 营地账号 → 角色列表")

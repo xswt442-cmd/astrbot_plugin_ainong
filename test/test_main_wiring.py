@@ -289,10 +289,10 @@ class Test有没有数据靠返回值判断:
         assert "return (f'读取战绩失败：{exc}', None)" in 片段
 
     def test_锐评看统计字典而不是文本(self):
-        assert "if 统计 is None:" in _方法源码("Main", "锐评")
+        assert "if stats is None:" in _方法源码("Main", "锐评")
 
     def test_开一局看统计字典(self):
-        assert "if 统计 is None:" in _方法源码("Main", "开一局")
+        assert "if stats is None:" in _方法源码("Main", "开一局")
 
     def test_PK_两边都看统计字典(self):
         片段 = _方法源码("Main", "PK")

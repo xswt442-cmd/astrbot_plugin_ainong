@@ -23,8 +23,8 @@ from astrbot.core.star.filter.custom_filter import CustomFilter
 # 阶段报错，而不是等用户发了指令才在懒加载里抛模块不存在。
 from .ainong.auth.qq_login import QQ扫码会话, 换取平台凭据
 from .ainong.auth.scan_session import 扫码会话
-from .ainong.camp.battles import 读战绩数据
-from .ainong.camp.transport import 营地传输
+from .ainong.camp.battles import fetch_battle_data
+from .ainong.camp.transport import CampClient
 from .ainong.fallback import (
     is_bare_command,
     is_command_miss,
@@ -191,7 +191,7 @@ class Main(Star):
 
     async def terminate(self) -> None:
         for 会话 in list(self._扫码会话.values()):
-            await 会话.关闭()
+            await 会话.close()
         self._扫码会话.clear()
         self._事件.clear()
         self._会话标识.clear()
@@ -241,7 +241,7 @@ class Main(Star):
             try:
                 图片 = await 会话.出码()
             except Exception as exc:
-                await 会话.关闭()
+                await 会话.close()
                 await self._清理会话(用户, None)
                 yield event.plain_result(f"QQ 扫码启动失败：{exc}")
                 return
@@ -253,7 +253,7 @@ class Main(Star):
             try:
                 图片 = await 会话.出码()
             except Exception as exc:
-                await 会话.关闭()
+                await 会话.close()
                 await self._清理会话(用户, None)
                 yield event.plain_result(f"取二维码失败：{exc}")
                 return
@@ -263,8 +263,8 @@ class Main(Star):
 
         # `_完成` 是本函数的局部函数，不是方法——写 `self._完成` 会 AttributeError
         # （v0.1.8 线上原话）。它炸在扫码成功之后，用户看到的是「扫完了却报错」。
-        async def _完成(平台凭据: dict[str, str] | str) -> None:
-            await self._收到授权码(用户, 平台凭据)
+        async def _完成(platform_credentials: dict[str, str] | str) -> None:
+            await self._收到授权码(用户, platform_credentials)
 
         if 平台 == "QQ":
 
@@ -335,25 +335,25 @@ class Main(Star):
             return
 
         try:
-            传输 = 营地传输()
+            client = CampClient()
             try:
                 if isinstance(授权, str):
-                    账号 = await 传输.登录(微信授权码=授权)
+                    account = await client.login(wechat_code=授权)
                 else:
-                    账号 = await 传输.登录(平台凭据=授权)
+                    account = await client.login(platform_credentials=授权)
             finally:
-                await 传输.关闭()
+                await client.close()
 
             # 顺手记下平台显示名。PK 时要念出双方的名字，而对手的显示名只能
             # 在对方绑定时留下——事件在 PK 那一刻是拿不到的。
             昵称 = self._昵称(用户)
-            self._凭据.write(用户, {**账号, "昵称": 昵称})
-            logger.info(f"[ainong] 用户绑定营地账号 {账号['营地ID']}")
+            self._凭据.write(用户, {**account, "昵称": 昵称})
+            logger.info(f"[ainong] 用户绑定营地账号 {account['营地ID']}")
             # 顺便把 PK 名字报出来：平台给的是 QQ 昵称而不是群昵称，不提示的话
             # 没人知道该去改。
             await self._通知(
                 用户,
-                f"绑定成功，营地账号 {账号['营地ID']}。\n"
+                f"绑定成功，营地账号 {account['营地ID']}。\n"
                 f"PK 名字是「{昵称 or '（没取到）'}」，要改发 /爱农 昵称。",
             )
         except Exception as exc:
@@ -371,7 +371,7 @@ class Main(Star):
         self._事件.pop(用户, None)
         self._会话标识.pop(用户, None)
         if 会话 is not None:
-            await 会话.关闭()
+            await 会话.close()
 
     async def _通知(self, 用户: str, text: str) -> None:
         """扫码完成后告诉用户结果。
@@ -479,7 +479,7 @@ class Main(Star):
     # ---------------------------------------------------------------- 查询
 
     @爱农.command("角色")
-    async def 角色(self, event: AstrMessageEvent, 角色ID: GreedyStr):
+    async def roles(self, event: AstrMessageEvent, role_id: GreedyStr):
         """列出该营地账号下的游戏角色。不带参数时只列出，带角色ID则切换到它。"""
         用户 = event.get_sender_id()
         记录 = self._凭据.read(用户)
@@ -487,12 +487,12 @@ class Main(Star):
             yield event.plain_result("还没绑定，先发 /爱农 绑定微信 或 绑定QQ。")
             return
 
-        参数 = str(角色ID).strip()
+        参数 = str(role_id).strip()
 
-        async with 营地传输() as 传输:
-            传输.绑定账号(**{k: 记录[k] for k in ("营地ID", "令牌", "对称密钥")})
+        async with CampClient() as client:
+            client.bind_account(**{k: 记录[k] for k in ("营地ID", "令牌", "对称密钥")})
             try:
-                列表 = await 传输.取角色列表()
+                列表 = await client.list_roles()
             except Exception as exc:
                 yield event.plain_result(f"读角色列表失败：{exc}")
                 return
@@ -504,18 +504,18 @@ class Main(Star):
         if not 参数:
             当前 = self._凭据.current_role(用户)
             行 = [
-                f"{'（当前）' if 角色['角色ID'] == 当前 else ''}{角色['名称']}"
-                f"｜{角色['区服描述']}｜{角色['角色ID']}"
-                for 角色 in 列表
+                f"{'（当前）' if roles['角色ID'] == 当前 else ''}{roles['名称']}"
+                f"｜{roles['区服描述']}｜{roles['角色ID']}"
+                for roles in 列表
             ]
             yield event.plain_result(
                 "游戏角色：\n" + "\n".join(行) + "\n发 /爱农 角色 <角色ID> 切换。"
             )
             return
 
-        匹配 = next((角色 for 角色 in 列表 if 角色["角色ID"] == 参数), None)
+        匹配 = next((roles for roles in 列表 if roles["角色ID"] == 参数), None)
         if 匹配 is None:
-            可用 = "、".join(角色["角色ID"] for 角色 in 列表)
+            可用 = "、".join(roles["角色ID"] for roles in 列表)
             yield event.plain_result(f"没有这个角色。可选：{可用}")
             return
 
@@ -542,8 +542,8 @@ class Main(Star):
     @爱农.command("锐评")
     async def 锐评(self, event: AstrMessageEvent):
         """让模型基于近期战绩给一段评价。"""
-        data, 统计 = await self._读战绩(event.get_sender_id())
-        if 统计 is None:
+        data, stats = await self._读战绩(event.get_sender_id())
+        if stats is None:
             yield event.plain_result(data)
             return
 
@@ -580,8 +580,8 @@ class Main(Star):
             yield event.plain_result("还没绑定，先发 /爱农 绑定微信 或 绑定QQ。")
             return
 
-        data, 统计 = await self._读战绩与统计(记录, 标签=用户)
-        if 统计 is None:
+        data, stats = await self._读战绩与统计(记录, 标签=用户)
+        if stats is None:
             yield event.plain_result(data)
             return
 
@@ -595,7 +595,7 @@ class Main(Star):
             outcome = await self.context.tool_loop_agent(
                 event=event,
                 chat_provider_id=提供方,
-                prompt=match_prompt(data, draw_outcome(统计)),
+                prompt=match_prompt(data, draw_outcome(stats)),
                 max_steps=8,
             )
         except Exception as exc:
@@ -747,18 +747,18 @@ class Main(Star):
         PK 要的是**统计字典**：两个人的逐项对比得由代码算（`stats.对比要点`），
         不能把两份文本丢给模型让它自己比——那样它会端水。
         """
-        async with 营地传输() as 传输:
-            传输.绑定账号(**{k: 记录[k] for k in ("营地ID", "令牌", "对称密钥")})
+        async with CampClient() as client:
+            client.bind_account(**{k: 记录[k] for k in ("营地ID", "令牌", "对称密钥")})
             try:
-                text, 统计 = await 读战绩数据(传输, 记录.get("角色ID") or "")
+                text, stats = await fetch_battle_data(client, 记录.get("角色ID") or "")
             except Exception as exc:
                 谁 = 标签 or 记录.get("营地ID")
                 logger.warning(f"[ainong] 读战绩失败（{谁}）：{type(exc).__name__}: {exc}")
                 return f"读取战绩失败：{exc}", None
 
-        if not 统计.get("总场次"):
+        if not stats.get("总场次"):
             return text, None
-        return text, 统计
+        return text, stats
 
     @staticmethod
     def _同一个账号(甲: dict[str, Any] | None, 乙: dict[str, Any] | None) -> bool:
