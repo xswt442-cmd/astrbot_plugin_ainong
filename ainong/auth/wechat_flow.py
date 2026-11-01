@@ -19,78 +19,79 @@ from .wechat import (
     WECHAT_QR_URL,
     build_poll_query,
     build_qr_query,
-    解析出码响应,
-    解析扫码状态,
+    parse_poll_status,
+    parse_qr_response,
 )
 
-__all__ = ["微信出码会话"]
+__all__ = ["WechatQrSession"]
 
-营地网关 = "https://ssl.kohsocialapp.qq.com:10001"
-SDK票据接口 = f"{营地网关}/a/getwxsdkticket"
+CAMP_GATEWAY = "https://ssl.kohsocialapp.qq.com:10001"
+SDK_TICKET_URL = f"{CAMP_GATEWAY}/a/getwxsdkticket"
 
-_轮询间隔秒 = 2
-_单次请求秒 = 35
+_POLL_INTERVAL_SECONDS = 2
+_REQUEST_TIMEOUT_SECONDS = 35
 
 
-class 微信出码会话:
+class WechatQrSession:
     """一次微信扫码会话。出码后可以等扫码完成。"""
 
     def __init__(self) -> None:
         self._http: Any = None
         self._uuid = ""
 
-    async def 出码(self) -> str:
+    async def create_qr(self) -> str:
         """出二维码，返回 base64 图片内容。"""
         import aiohttp
 
-        from ..camp.transport import _公共头
+        from ..camp.transport import _COMMON_HEADERS
 
-        self._http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=_单次请求秒))
+        timeout = aiohttp.ClientTimeout(total=_REQUEST_TIMEOUT_SECONDS)
+        self._http = aiohttp.ClientSession(timeout=timeout)
 
-        票据 = await self._取票据(_公共头)
-        async with self._http.get(WECHAT_QR_URL, params=build_qr_query(票据)) as 响应:
-            结果 = 解析出码响应(json.loads(await 响应.text()))
+        ticket = await self._fetch_ticket(_COMMON_HEADERS)
+        async with self._http.get(WECHAT_QR_URL, params=build_qr_query(ticket)) as 响应:
+            result = parse_qr_response(json.loads(await 响应.text()))
 
-        self._uuid = 结果["uuid"]
-        return 结果["二维码"]
+        self._uuid = result["uuid"]
+        return result["二维码"]
 
-    async def _取票据(self, 公用头: dict[str, str]) -> str:
+    async def _fetch_ticket(self, common_headers: dict[str, str]) -> str:
         import uuid
 
-        头 = dict(公用头)
-        头["x-log-uid"] = str(uuid.uuid4()).upper()
+        headers = dict(common_headers)
+        headers["x-log-uid"] = str(uuid.uuid4()).upper()
 
-        async with self._http.post(SDK票据接口, headers=头) as 响应:
-            载荷 = json.loads(await 响应.text())
+        async with self._http.post(SDK_TICKET_URL, headers=headers) as 响应:
+            payload = json.loads(await 响应.text())
 
-        if 载荷.get("returnCode") != 0:
-            raise RuntimeError(f"营地出票失败：{载荷.get('returnMsg') or '未知原因'}")
+        if payload.get("returnCode") != 0:
+            raise RuntimeError(f"营地出票失败：{payload.get('returnMsg') or '未知原因'}")
 
-        票据 = str((载荷.get("data") or {}).get("sdkTicket") or "")
-        if not 票据:
+        ticket = str((payload.get("data") or {}).get("sdkTicket") or "")
+        if not ticket:
             raise RuntimeError("营地返回的票据为空")
-        return 票据
+        return ticket
 
-    async def 等授权码(self, 超时秒: int, 完成: Callable[[str], Any]) -> None:
+    async def wait_for_code(self, timeout_seconds: int, on_done: Callable[[str], Any]) -> None:
         """轮询等用户扫码，拿到授权码后交给回调处理。"""
-        截止 = time.monotonic() + 超时秒
-        while time.monotonic() < 截止:
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
             async with self._http.get(WECHAT_POLL_URL, params=build_poll_query(self._uuid)) as 响应:
-                状态 = 解析扫码状态(json.loads(await 响应.text()))
+                state = parse_poll_status(json.loads(await 响应.text()))
 
-            if 状态["授权码"]:
-                await 完成(状态["授权码"])
+            if state["授权码"]:
+                await on_done(state["授权码"])
                 return
-            if 状态["终态"]:
+            if state["终态"]:
                 raise RuntimeError(
                     "二维码已失效，请重新发 /爱农 绑定"
-                    if 状态["状态"] == "过期"
+                    if state["状态"] == "过期"
                     else "扫码被取消，请重新发 /爱农 绑定"
                 )
-            await asyncio.sleep(_轮询间隔秒)
+            await asyncio.sleep(_POLL_INTERVAL_SECONDS)
 
         raise TimeoutError("扫码超时，请重新发 /爱农 绑定")
 
-    async def 关闭(self) -> None:
+    async def close(self) -> None:
         if self._http is not None and not self._http.closed:
             await self._http.close()

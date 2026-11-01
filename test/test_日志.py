@@ -11,18 +11,18 @@ from __future__ import annotations
 
 import pytest
 
-from ainong.auth.scan_session import 扫码会话
+from ainong.auth.scan_session import ScanSession
 from ainong.log import log_msg, set_log_hook
 
 
 class _假出码会话:
-    def __init__(self, 行为) -> None:
-        self.行为 = 行为
+    def __init__(self, behavior) -> None:
+        self.behavior = behavior
 
-    async def 等授权码(self, 超时秒: int, 完成) -> None:
-        await self.行为(超时秒, 完成)
+    async def wait_for_code(self, timeout_seconds: int, on_done) -> None:
+        await self.behavior(timeout_seconds, on_done)
 
-    async def 关闭(self) -> None:
+    async def close(self) -> None:
         pass
 
 
@@ -63,16 +63,16 @@ class Test真出问题时留得下日志:
         收到 = []
         set_log_hook(lambda 级别, 一句: 收到.append((级别, 一句)))
 
-        async def 行为(超时秒, 完成):
+        async def behavior(timeout_seconds, on_done):
             raise RuntimeError("二维码已失效")
 
-        async def 出错(exc):
+        async def on_error(exc):
             raise ValueError("通知又失败了")
 
-        会话 = 扫码会话(5)
-        会话._会话 = _假出码会话(行为)
-        会话.开始等待(_忽略, 出错)
-        await 会话._待等
+        session = ScanSession(5)
+        session._session = _假出码会话(behavior)
+        session.start_waiting(_忽略, on_error)
+        await session._pending
 
         assert [级别 for 级别, _ in 收到] == ["error"]
         assert "通知又失败了" in 收到[0][1]
@@ -81,14 +81,14 @@ class Test真出问题时留得下日志:
         收到 = []
         set_log_hook(lambda 级别, 一句: 收到.append((级别, 一句)))
 
-        async def 行为(超时秒, 完成):
+        async def behavior(timeout_seconds, on_done):
             raise TimeoutError("扫码超时")
 
-        会话 = 扫码会话(5)
-        会话._会话 = _假出码会话(行为)
-        会话.开始等待(_忽略, None)
+        session = ScanSession(5)
+        session._session = _假出码会话(behavior)
+        session.start_waiting(_忽略, None)
         with pytest.raises(TimeoutError):
-            await 会话._待等
+            await session._pending
 
         assert [级别 for 级别, _ in 收到] == ["warning"]
         assert "扫码超时" in 收到[0][1]

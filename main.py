@@ -22,7 +22,7 @@ from astrbot.core.star.filter.custom_filter import CustomFilter
 # 全部在模块顶层导入。插件加载时就把整个包摸清：少文件、依赖缺失都在启动
 # 阶段报错，而不是等用户发了指令才在懒加载里抛模块不存在。
 from .ainong.auth.qq_login import QQScanSession, exchange_platform_credentials
-from .ainong.auth.scan_session import 扫码会话
+from .ainong.auth.scan_session import ScanSession
 from .ainong.camp.battles import fetch_battle_data
 from .ainong.camp.transport import CampClient
 from .ainong.fallback import (
@@ -170,7 +170,7 @@ class Main(Star):
         self._凭据 = CredentialStore(self._数据目录())
         # 两种授权的会话都放这儿：微信的纯 HTTP，QQ 的要浏览器。用基线类型标注，
         # 两者都实现出码/开始等待/关闭。
-        self._扫码会话: dict[str, 扫码会话 | QQScanSession] = {}
+        self._扫码会话: dict[str, ScanSession | QQScanSession] = {}
         # 留着原始事件，扫码完成后用它回复。QQ 官方 bot 的主动消息要群授权、
         # 每条还消耗额度（日志里是「主动消息失败, 无权限」），而带 msg_id 的
         # 被动回复不需要。两者用时不同，所以事件和会话标识都留着。
@@ -239,7 +239,7 @@ class Main(Star):
         if 平台 == "QQ":
             session = QQScanSession(self._侧车地址(), self._扫码超时())
             try:
-                image = await session.出码()
+                image = await session.create_qr()
             except Exception as exc:
                 await session.close()
                 await self._清理会话(用户, None)
@@ -249,9 +249,9 @@ class Main(Star):
             self._扫码会话[用户] = session
             提示 = "用手机 QQ 扫码，以最后一张为准。"
         else:
-            session = 扫码会话(self._扫码超时())
+            session = ScanSession(self._扫码超时())
             try:
-                image = await session.出码()
+                image = await session.create_qr()
             except Exception as exc:
                 await session.close()
                 await self._清理会话(用户, None)
@@ -273,9 +273,9 @@ class Main(Star):
                 # 从未被 await 的协程对象当凭据传下去。
                 await _完成(await exchange_platform_credentials(code))
 
-            session.开始等待(_完成QQ, self._换码通知(用户), self._扫码失败(用户, 平台))
+            session.start_waiting(_完成QQ, self._换码通知(用户), self._扫码失败(用户, 平台))
         else:
-            session.开始等待(_完成, self._扫码失败(用户, 平台))
+            session.start_waiting(_完成, self._扫码失败(用户, 平台))
 
         # 用链式接口而不是 event.chain_result([...])：后者要的是消息组件列表，
         # 塞裸字符串进去，发送前的日志环节会 AttributeError 崩掉整条流水线，
@@ -362,7 +362,7 @@ class Main(Star):
         finally:
             await self._清理会话(用户, session)
 
-    async def _清理会话(self, 用户: str, session: 扫码会话 | QQScanSession | None) -> None:
+    async def _清理会话(self, 用户: str, session: ScanSession | QQScanSession | None) -> None:
         """关掉会话、丢掉事件与会话标识。
 
         三样都要丢。事件持有平台侧的上下文，留着既可能让通知发到上一轮的
@@ -427,7 +427,7 @@ class Main(Star):
         yield event.plain_result(f"已解绑（营地账号 {记录['营地ID']}）。")
 
     @爱农.command("状态", alias={"status"})
-    async def 状态(self, event: AstrMessageEvent):
+    async def state(self, event: AstrMessageEvent):
         """看当前绑定与扫码会话的情况。排查用。"""
         用户 = event.get_sender_id()
         记录 = self._凭据.read(用户)

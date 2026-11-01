@@ -20,20 +20,20 @@ import asyncio
 
 import pytest
 
-from ainong.auth.scan_session import 扫码会话
+from ainong.auth.scan_session import ScanSession
 
 
-class 假出码会话:
+class FakeQrSession:
     """替身：按脚本决定等授权码时发生什么。"""
 
-    def __init__(self, 行为) -> None:
-        self.行为 = 行为
+    def __init__(self, behavior) -> None:
+        self.behavior = behavior
         self.已关 = False
 
-    async def 等授权码(self, 超时秒: int, 完成) -> None:
-        await self.行为(超时秒, 完成)
+    async def wait_for_code(self, timeout_seconds: int, on_done) -> None:
+        await self.behavior(timeout_seconds, on_done)
 
-    async def 关闭(self) -> None:
+    async def close(self) -> None:
         self.已关 = True
 
 
@@ -46,21 +46,21 @@ async def _忽略(*_args) -> None:
     直接 TypeError。"""
 
 
-def _会话(行为, 超时秒: int = 180) -> 扫码会话:
-    会话 = 扫码会话(超时秒)
-    会话._会话 = 假出码会话(行为)
-    return 会话
+def _session(behavior, timeout_seconds: int = 180) -> ScanSession:
+    session = ScanSession(timeout_seconds)
+    session._session = FakeQrSession(behavior)
+    return session
 
 
-async def _等结束(会话: 扫码会话, 容忍异常: bool = False) -> None:
-    task = 会话._待等
+async def _等结束(session: ScanSession, 容忍异常: bool = False) -> None:
+    task = session._pending
     assert task is not None, "还没开始等待"
     try:
         await task
     except BaseException:
         if not 容忍异常:
             raise
-        会话._待等 = None
+        session._pending = None
 
 
 class Test回调参数:
@@ -69,27 +69,27 @@ class Test回调参数:
         回调会直接 TypeError。原先签名标的 `Callable[[str], Any]` 太松。"""
         收到 = []
 
-        async def 行为(超时秒, 完成):
-            await 完成("授权码-XYZ")
+        async def behavior(timeout_seconds, on_done):
+            await on_done("授权码-XYZ")
 
-        async def 完成(授权码: str) -> None:
+        async def on_done(授权码: str) -> None:
             收到.append(授权码)
 
-        会话 = _会话(行为)
-        会话.开始等待(完成)
-        await _等结束(会话)
+        session = _session(behavior)
+        session.start_waiting(on_done)
+        await _等结束(session)
         assert 收到 == ["授权码-XYZ"]
 
     async def test_同步回调的报错不会静默(self):
         """传了同步回调会 TypeError。要能被出错回调接住，而不是无声蒸发。"""
         记下 = []
 
-        async def 行为(超时秒, 完成):
-            await 完成("授权码-XYZ")
+        async def behavior(timeout_seconds, on_done):
+            await on_done("授权码-XYZ")
 
-        会话 = _会话(行为)
-        会话.开始等待(lambda 码: 记下.append(码), lambda exc: _记下(exc, 记下))
-        await _等结束(会话)
+        session = _session(behavior)
+        session.start_waiting(lambda 码: 记下.append(码), lambda exc: _记下(exc, 记下))
+        await _等结束(session)
         assert any(isinstance(x, TypeError) for x in 记下), (
             f"同步回调的 TypeError 应该被出错回调接住，实际收到：{记下}"
         )
@@ -104,76 +104,76 @@ class Test回调参数:
         async def 收到授权码(用户: str, 授权码: str) -> None:
             调用.append((用户, 授权码))
 
-        def 完成(授权码: str):
+        def on_done(授权码: str):
             return 收到授权码("用户-1", 授权码)
 
-        async def 行为(超时秒, 回调):
+        async def behavior(timeout_seconds, 回调):
             await 回调("授权码-OK")
 
-        会话 = _会话(行为)
-        会话.开始等待(完成, _忽略)
-        await _等结束(会话)
+        session = _session(behavior)
+        session.start_waiting(on_done, _忽略)
+        await _等结束(session)
         assert 调用 == [("用户-1", "授权码-OK")]
 
     async def test_没出码不能开始等待(self):
         """顺序错了要当场报错，别等到后台 task 里才发现。"""
-        会话 = 扫码会话(180)
+        session = ScanSession(180)
         with pytest.raises(RuntimeError, match="还没出码"):
-            会话.开始等待(_忽略)
+            session.start_waiting(_忽略)
 
 
 class Test失败处理:
     async def test_异常会交给出错回调(self):
         记下 = []
 
-        async def 行为(超时秒, 完成):
+        async def behavior(timeout_seconds, on_done):
             raise TimeoutError("扫码超时")
 
-        会话 = _会话(行为, 1)
-        会话.开始等待(_忽略, lambda exc: _记下(exc, 记下))
-        await _等结束(会话)
+        session = _session(behavior, 1)
+        session.start_waiting(_忽略, lambda exc: _记下(exc, 记下))
+        await _等结束(session)
         assert len(记下) == 1
         assert isinstance(记下[0], TimeoutError)
 
     @pytest.mark.parametrize("异常", [TimeoutError("超时"), RuntimeError("二维码已失效")])
     async def test_两种失败都交给出错回调(self, 异常: BaseException):
-        async def 行为(超时秒, 完成):
+        async def behavior(timeout_seconds, on_done):
             raise 异常
 
         记下 = []
-        会话 = _会话(行为, 1)
-        会话.开始等待(_忽略, lambda exc: _记下(exc, 记下))
-        await _等结束(会话)
+        session = _session(behavior, 1)
+        session.start_waiting(_忽略, lambda exc: _记下(exc, 记下))
+        await _等结束(session)
         assert 记下 == [异常]
 
     async def test_出错回调抛异常不会让任务消失(self):
         """出错处理自己失败时不能连它一起蒸发，至少要留下异常。"""
 
-        async def 行为(超时秒, 完成):
+        async def behavior(timeout_seconds, on_done):
             raise RuntimeError("二维码已失效")
 
-        async def 出错(exc):
+        async def on_error(exc):
             raise ValueError("通知又失败了")
 
-        会话 = _会话(行为, 1)
-        会话.开始等待(_忽略, 出错)
+        session = _session(behavior, 1)
+        session.start_waiting(_忽略, on_error)
         # 不该有异常逃出来
-        await _等结束(会话)
+        await _等结束(session)
 
     async def test_出错回调可以是异步的(self):
         """清场和通知都要发网络请求，回调本身是协程。"""
         记下 = []
 
-        async def 行为(超时秒, 完成):
+        async def behavior(timeout_seconds, on_done):
             raise RuntimeError("二维码已失效")
 
-        async def 出错(exc):
+        async def on_error(exc):
             await asyncio.sleep(0)
             记下.append(exc)
 
-        会话 = _会话(行为, 1)
-        会话.开始等待(_忽略, 出错)
-        await _等结束(会话)
+        session = _session(behavior, 1)
+        session.start_waiting(_忽略, on_error)
+        await _等结束(session)
         assert len(记下) == 1
 
 
@@ -182,51 +182,51 @@ class Test取消与关闭:
         """主动关闭不该触发"扫码没走完"的通知。"""
         触发 = []
 
-        async def 行为(超时秒, 完成):
+        async def behavior(timeout_seconds, on_done):
             await asyncio.sleep(10)
 
-        会话 = _会话(行为)
+        session = _session(behavior)
 
-        async def 出错(exc):
+        async def on_error(exc):
             触发.append(exc)
 
-        会话.开始等待(_忽略, 出错)
+        session.start_waiting(_忽略, on_error)
         await asyncio.sleep(0)
-        await 会话.关闭()
+        await session.close()
         assert 触发 == [], "主动取消不该走失败分支"
 
     async def test_关闭会等_task_收尾并关掉会话(self):
-        内部 = 假出码会话(lambda 秒, 完成: None)
+        内部 = FakeQrSession(lambda 秒, on_done: None)
 
-        async def 行为(超时秒, 完成):
+        async def behavior(timeout_seconds, on_done):
             await asyncio.sleep(10)
 
-        会话 = _会话(行为)
-        会话._会话 = 内部
-        会话.开始等待(_忽略, _忽略)
+        session = _session(behavior)
+        session._session = 内部
+        session.start_waiting(_忽略, _忽略)
         await asyncio.sleep(0)
 
-        await 会话.关闭()
+        await session.close()
         assert 内部.已关, "http 会话应该被关掉"
-        assert 会话._会话 is None
-        assert 会话._待等 is None
+        assert session._session is None
+        assert session._pending is None
 
     async def test_重复关闭不报错(self):
-        会话 = _会话(lambda 秒, 完成: None)
-        会话.开始等待(_忽略, _忽略)
-        await 会话.关闭()
-        await 会话.关闭()
+        session = _session(lambda 秒, on_done: None)
+        session.start_waiting(_忽略, _忽略)
+        await session.close()
+        await session.close()
 
     async def test_没出码也能关闭(self):
-        await 扫码会话(180).关闭()
+        await ScanSession(180).close()
 
     async def test_关闭时会话仍在轮询也不报错(self):
         """取消是异步的，立刻关 http 可能让正在轮询的那一下抛连接错误。"""
 
-        async def 行为(超时秒, 完成):
+        async def behavior(timeout_seconds, on_done):
             await asyncio.sleep(10)
 
-        会话 = _会话(行为)
-        会话.开始等待(_忽略, _忽略)
+        session = _session(behavior)
+        session.start_waiting(_忽略, _忽略)
         await asyncio.sleep(0)
-        await 会话.关闭()  # 不该抛
+        await session.close()  # 不该抛

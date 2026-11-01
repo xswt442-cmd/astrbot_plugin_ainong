@@ -23,28 +23,28 @@ from collections.abc import Callable
 from typing import Any
 
 from ..log import log_msg
-from .wechat_flow import 微信出码会话
+from .wechat_flow import WechatQrSession
 
-__all__ = ["扫码会话"]
+__all__ = ["ScanSession"]
 
 
-class 扫码会话:
+class ScanSession:
     """一次扫码绑定会话。"""
 
-    def __init__(self, 超时秒: int) -> None:
-        self._超时 = 超时秒
-        self._会话: Any = None
-        self._待等: asyncio.Task | None = None
+    def __init__(self, timeout_seconds: int) -> None:
+        self._timeout = timeout_seconds
+        self._session: Any = None
+        self._pending: asyncio.Task | None = None
 
-    async def 出码(self) -> str:
+    async def create_qr(self) -> str:
         """出二维码，立刻返回 base64 图片。"""
-        self._会话 = 微信出码会话()
-        return await self._会话.出码()
+        self._session = WechatQrSession()
+        return await self._session.create_qr()
 
-    def 开始等待(
+    def start_waiting(
         self,
-        完成: Callable[[str], Any],
-        出错: Callable[[BaseException], Any] | None = None,
+        on_done: Callable[[str], Any],
+        on_error: Callable[[BaseException], Any] | None = None,
     ) -> None:
         """后台等扫码完成，拿到授权码后回调。
 
@@ -54,43 +54,43 @@ class 扫码会话:
         出错回调不是可选的装饰：等待跑在没人看的 task 里，异常不接住就只是
         让 task 静默崩掉，用户什么都看不到。
         """
-        if self._会话 is None:
+        if self._session is None:
             raise RuntimeError("还没出码，不能开始等待")
-        self._待等 = asyncio.create_task(self._等待(完成, 出错))
+        self._pending = asyncio.create_task(self._wait(on_done, on_error))
 
-    async def _等待(
+    async def _wait(
         self,
-        完成: Callable[[str], Any],
-        出错: Callable[[BaseException], Any] | None,
+        on_done: Callable[[str], Any],
+        on_error: Callable[[BaseException], Any] | None,
     ) -> None:
         try:
-            await self._会话.等授权码(self._超时, 完成)
+            await self._session.wait_for_code(self._timeout, on_done)
         except asyncio.CancelledError:
             # 主动关闭不算失败，不该触发"扫码没走完"
             raise
         except BaseException as exc:  # noqa: BLE001 - 任何失败都要能交出去
-            if 出错 is None:
+            if on_error is None:
                 log_msg("warning", f"扫码等待失败：{type(exc).__name__}: {exc}")
                 raise
             try:
-                await 出错(exc)
+                await on_error(exc)
             except asyncio.CancelledError:
                 raise
-            except BaseException as 内层:  # noqa: BLE001
+            except BaseException as inner:  # noqa: BLE001
                 # 出错处理自己失败时不能连它一起消失，至少留日志
-                log_msg("error", f"处理扫码失败时又出错：{type(内层).__name__}: {内层}")
+                log_msg("error", f"处理扫码失败时又出错：{type(inner).__name__}: {inner}")
 
-    async def 关闭(self) -> None:
+    async def close(self) -> None:
         """取消等待并关掉 http 会话。可重复调用。"""
         # 先等 task 自己收尾再关 http：取消是异步的，立刻关会话可能让
         # 正在轮询的那一下抛连接错误。
-        if self._待等 is not None:
-            self._待等.cancel()
+        if self._pending is not None:
+            self._pending.cancel()
             try:
-                await self._待等
+                await self._pending
             except BaseException:  # noqa: BLE001 - 取消与失败都在预期内
                 pass
-            self._待等 = None
-        if self._会话 is not None:
-            会话, self._会话 = self._会话, None
-            await 会话.关闭()
+            self._pending = None
+        if self._session is not None:
+            session, self._session = self._session, None
+            await session.close()

@@ -17,10 +17,10 @@ from ainong.auth.wechat import (
     build_poll_query,
     build_qr_query,
     build_qr_sign_text,
+    detect_image_type,
+    parse_poll_status,
+    parse_qr_response,
     sign,
-    检测图片类型,
-    解析出码响应,
-    解析扫码状态,
 )
 
 
@@ -100,90 +100,92 @@ class TestPollQuery:
 
 class Test扫码状态:
     def test_已确认时返回授权码(self):
-        状态 = 解析扫码状态({"errcode": 0, "wx_errcode": 405, "wx_code": "THE-CODE"})
-        assert 状态["状态"] == "已确认"
-        assert 状态["授权码"] == "THE-CODE"
+        state = parse_poll_status({"errcode": 0, "wx_errcode": 405, "wx_code": "THE-CODE"})
+        assert state["状态"] == "已确认"
+        assert state["授权码"] == "THE-CODE"
 
     def test_已确认但无授权码算异常(self):
-        状态 = 解析扫码状态({"errcode": 0, "wx_errcode": 405})
-        assert 状态["状态"] == "异常"
-        assert 状态["终态"] is False
+        state = parse_poll_status({"errcode": 0, "wx_errcode": 405})
+        assert state["状态"] == "异常"
+        assert state["终态"] is False
 
     def test_已扫码待确认(self):
-        状态 = 解析扫码状态({"errcode": 0, "wx_errcode": 404})
-        assert 状态["状态"] == "已扫码"
-        assert 状态["终态"] is False
+        state = parse_poll_status({"errcode": 0, "wx_errcode": 404})
+        assert state["状态"] == "已扫码"
+        assert state["终态"] is False
 
     def test_等待扫码(self):
-        状态 = 解析扫码状态({"errcode": 0, "wx_errcode": 408})
-        assert 状态["状态"] == "等待"
-        assert 状态["终态"] is False
+        state = parse_poll_status({"errcode": 0, "wx_errcode": 408})
+        assert state["状态"] == "等待"
+        assert state["终态"] is False
 
     def test_过期是终态(self):
-        状态 = 解析扫码状态({"errcode": 0, "wx_errcode": 402})
-        assert 状态["状态"] == "过期"
-        assert 状态["终态"] is True
+        state = parse_poll_status({"errcode": 0, "wx_errcode": 402})
+        assert state["状态"] == "过期"
+        assert state["终态"] is True
 
     def test_取消是终态(self):
-        状态 = 解析扫码状态({"errcode": 0, "wx_errcode": 403})
-        assert 状态["状态"] == "已取消"
-        assert 状态["终态"] is True
+        state = parse_poll_status({"errcode": 0, "wx_errcode": 403})
+        assert state["状态"] == "已取消"
+        assert state["终态"] is True
 
     def test_未知状态码不是终态(self):
-        状态 = 解析扫码状态({"errcode": 0, "wx_errcode": 500})
-        assert 状态["状态"] == "异常"
-        assert 状态["终态"] is False
+        state = parse_poll_status({"errcode": 0, "wx_errcode": 500})
+        assert state["状态"] == "异常"
+        assert state["终态"] is False
 
     def test_缺状态码时不是终态(self):
-        状态 = 解析扫码状态({})
-        assert 状态["状态"] == "异常"
-        assert 状态["终态"] is False
+        state = parse_poll_status({})
+        assert state["状态"] == "异常"
+        assert state["终态"] is False
 
     def test_状态码是字符串时也能解析(self):
-        状态 = 解析扫码状态({"errcode": 0, "wx_errcode": "405", "wx_code": "X"})
-        assert 状态["状态"] == "已确认"
+        state = parse_poll_status({"errcode": 0, "wx_errcode": "405", "wx_code": "X"})
+        assert state["状态"] == "已确认"
 
 
 class TestQrPayload:
     def test_取出二维码与uuid(self):
-        图片 = base64_b64(b"\x89PNG\r\n\x1a\n")
-        结果 = 解析出码响应({"errcode": 0, "uuid": "U-1", "qrcode": {"qrcodebase64": 图片}})
-        assert 结果["uuid"] == "U-1"
-        assert 结果["二维码"] == 图片
+        image = base64_b64(b"\x89PNG\r\n\x1a\n")
+        result = parse_qr_response({"errcode": 0, "uuid": "U-1", "qrcode": {"qrcodebase64": image}})
+        assert result["uuid"] == "U-1"
+        assert result["二维码"] == image
 
     def test_微信返回的是jpeg(self):
-        图片 = base64_b64(b"\xff\xd8\xff\xe0" + b"\x00" * 20)
+        image = base64_b64(b"\xff\xd8\xff\xe0" + b"\x00" * 20)
         assert (
-            解析出码响应({"errcode": 0, "uuid": "U", "qrcode": {"qrcodebase64": 图片}})["图片类型"]
+            parse_qr_response({"errcode": 0, "uuid": "U", "qrcode": {"qrcodebase64": image}})[
+                "图片类型"
+            ]
             == "image/jpeg"
         )
 
     def test_jpeg魔数识别为jpeg(self):
-        assert 检测图片类型(base64_b64(b"\xff\xd8\xff")) == "image/jpeg"
+        assert detect_image_type(base64_b64(b"\xff\xd8\xff")) == "image/jpeg"
 
     def test_png魔数识别为png(self):
-        assert 检测图片类型(base64_b64(b"\x89PNG\r\n\x1a\n")) == "image/png"
+        assert detect_image_type(base64_b64(b"\x89PNG\r\n\x1a\n")) == "image/png"
 
     def test_gif魔数识别为gif(self):
-        assert 检测图片类型(base64_b64(b"GIF89a")) == "image/gif"
+        assert detect_image_type(base64_b64(b"GIF89a")) == "image/gif"
 
     def test_webp魔数识别为webp(self):
-        assert 检测图片类型(base64_b64(b"RIFF\x00\x00\x00\x00WEBP")) == "image/webp"
+        assert detect_image_type(base64_b64(b"RIFF\x00\x00\x00\x00WEBP")) == "image/webp"
 
     def test_未知魔数兜底为jpeg(self):
-        assert 检测图片类型(base64_b64(b"garbage")) == "image/jpeg"
+        assert detect_image_type(base64_b64(b"garbage")) == "image/jpeg"
 
     def test_缺二维码时报错(self):
         with pytest.raises(RuntimeError):
-            解析出码响应({"errcode": 0, "uuid": "U", "qrcode": {}})
+            parse_qr_response({"errcode": 0, "uuid": "U", "qrcode": {}})
 
     def test_缺uuid时报错(self):
         with pytest.raises(RuntimeError):
-            解析出码响应({"errcode": 0, "qrcode": {"qrcodebase64": "AAAA"}})
+            parse_qr_response({"errcode": 0, "qrcode": {"qrcodebase64": "AAAA"}})
 
     def test_出码失败时报错(self):
         with pytest.raises(RuntimeError):
-            解析出码响应({"errcode": 40029, "errmsg": "invalid"})
+            parse_qr_response({"errcode": 40029, "errmsg": "invalid"})
 
 
 def base64_b64(原始: bytes) -> str:
