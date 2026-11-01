@@ -63,23 +63,23 @@ class BrowserSession:
                 "只用微信绑定的话用不到这个功能。"
             ) from exc
 
-        from .selectors import 找二维码图片元素
+        from .selectors import find_qr_element
 
-        self._find_qr = 找二维码图片元素
+        self._find_qr = find_qr_element
         self._pw = await async_playwright().start()
-        浏览器 = await self._pw.chromium.connect(self.service_url)
-        self._context = await 浏览器.new_context(
+        browser = await self._pw.chromium.connect(self.service_url)
+        self._context = await browser.new_context(
             user_agent=self.mobile_ua,
             viewport={"width": 420, "height": 760},
             is_mobile=True,
         )
         self._context.on("request", lambda r: self._record(r.url))
 
-        async def _截获(route: Any) -> None:
+        async def _intercept(route: Any) -> None:
             self._record(route.request.url)
             await route.abort()
 
-        await self._context.route(_CALLBACK_ROUTE, _截获)
+        await self._context.route(_CALLBACK_ROUTE, _intercept)
         await self._new_page()
         return self
 

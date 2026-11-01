@@ -75,8 +75,8 @@ async def exchange_platform_credentials(code: str) -> dict[str, str]:
 
 async def login_camp(platform_credentials: dict[str, str]) -> dict[str, Any]:
     """平台凭据换营地账号。失败时关掉传输层，不留悬空的连接。"""
-    async with CampClient() as 传输:
-        return await 传输.login(platform_credentials=platform_credentials)
+    async with CampClient() as client:
+        return await client.login(platform_credentials=platform_credentials)
 
 
 class QQScanSession:
@@ -100,7 +100,7 @@ class QQScanSession:
         self._browser: BrowserSession | None = None
         self._pending: asyncio.Task | None = None
 
-    async def 出码(self) -> str:
+    async def create_qr(self) -> str:
         """启动浏览器、打开授权页，返回第一张二维码的 base64。
 
         浏览器启动失败要在这里就报出来——用户看到的应该是「浏览器服务不可用」，
@@ -122,7 +122,7 @@ class QQScanSession:
         self._browser = browser
         return image
 
-    def 开始等待(
+    def start_waiting(
         self,
         on_done: Callable[[str], Any],
         on_refresh: Callable[[str], Any],
@@ -133,16 +133,16 @@ class QQScanSession:
         `换码通知` 收到新的 base64 二维码。因为码两分钟就过期，用户手上
         早先那张会失效，所以每次换码都要推一张新的给他。
         """
-        self._pending = asyncio.create_task(self._等待(on_done, on_refresh, on_error))
+        self._pending = asyncio.create_task(self._wait(on_done, on_refresh, on_error))
 
-    async def _等待(
+    async def _wait(
         self,
         on_done: Callable[[str], Any],
         on_refresh: Callable[[str], Any],
         on_error: Callable[[BaseException], Any] | None,
     ) -> None:
         try:
-            code = await self._换码直到扫码(on_refresh)
+            code = await self._refresh_until_scanned(on_refresh)
             await on_done(code)
         except asyncio.CancelledError:
             raise
@@ -156,7 +156,7 @@ class QQScanSession:
             except BaseException as inner:  # noqa: BLE001
                 log_msg("error", f"处理 QQ 扫码失败时又出错：{type(inner).__name__}: {inner}")
 
-    async def _换码直到扫码(self, on_refresh: Callable[[str], Any]) -> str:
+    async def _refresh_until_scanned(self, on_refresh: Callable[[str], Any]) -> str:
         """等扫码，二维码到期才换新的一张。
 
         这里踩过一个坑：原来循环体一进来就无条件 `换页重开` + `取二维码` +

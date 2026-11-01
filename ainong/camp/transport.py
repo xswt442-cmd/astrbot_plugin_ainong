@@ -102,8 +102,8 @@ class CampClient:
     async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
-    def bind_account(self, 营地ID: str, 令牌: str, 对称密钥: str) -> None:
-        self._account = {"营地ID": 营地ID, "令牌": 令牌, "对称密钥": 对称密钥}
+    def bind_account(self, camp_id: str, token: str, symmetric_key: str) -> None:
+        self._account = {"营地ID": camp_id, "令牌": token, "对称密钥": symmetric_key}
 
     def _gate(self):
         """取当前账号的频控闸。冷却信息在账号维度，不在传输实例上。"""
@@ -137,13 +137,13 @@ class CampClient:
     def _sign(self, plaintext: dict[str, Any]) -> str:
         """构造请求参数加密串。"""
         assert self._account is not None
-        紧凑 = json.dumps(plaintext, separators=(",", ":"))
+        compact = json.dumps(plaintext, separators=(",", ":"))
         key = normalize_key(self._account["对称密钥"].encode("utf-8"))
-        return base64.b64encode(xxtea_encrypt(紧凑.encode("utf-8"), key)).decode("ascii")
+        return base64.b64encode(xxtea_encrypt(compact.encode("utf-8"), key)).decode("ascii")
 
-    def _decrypt_response(self, text: str, 响应头: Any) -> str:
+    def _decrypt_response(self, text: str, response_headers: Any) -> str:
         """响应头标记加密时才解密。"""
-        if 响应头.get("campencrypt") != "true":
+        if response_headers.get("campencrypt") != "true":
             return text
         assert self._account is not None
         key = normalize_key(self._account["对称密钥"].encode("utf-8"))
@@ -271,7 +271,7 @@ class CampClient:
             "令牌": str(data["token"]),
             "对称密钥": key,
         }
-        self.bind_account(**account)
+        self.bind_account(account["营地ID"], account["令牌"], account["对称密钥"])
         return account
 
     async def list_roles(self) -> list[dict[str, str]]:

@@ -99,14 +99,14 @@ def parse_qr_response(payload: dict[str, Any]) -> dict[str, str]:
 
 
 # 微信扫码的终态与非终态。终态意味着继续等也不会有结果。
-_状态映射 = {
+_STATE_MAP = {
     405: "已确认",
     404: "已扫码",
     408: "等待",
     402: "过期",
     403: "已取消",
 }
-_终态 = {"过期", "已取消"}
+_TERMINAL_STATES = {"过期", "已取消"}
 
 
 def parse_poll_status(payload: dict[str, Any]) -> dict[str, Any]:
@@ -117,8 +117,8 @@ def parse_poll_status(payload: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         return {"状态": "异常", "终态": False, "授权码": None}
 
-    state = _状态映射.get(code, "异常")
-    result: dict[str, Any] = {"状态": state, "终态": state in _终态, "授权码": None}
+    state = _STATE_MAP.get(code, "异常")
+    result: dict[str, Any] = {"状态": state, "终态": state in _TERMINAL_STATES, "授权码": None}
 
     # 已确认必须带授权码，缺了说明响应不完整，按可重试处理。
     if state == "已确认":

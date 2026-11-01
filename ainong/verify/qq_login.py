@@ -52,8 +52,8 @@ async def refresh_qr_until_scanned(session: BrowserSession, qr_path: str) -> str
         qr_index += 1
         print(f"取第 {qr_index} 张二维码…", flush=True)
         try:
-            await session.换页重开(QQ_LOGIN_URL)
-            image = await session.取二维码()
+            await session.reopen_page(QQ_LOGIN_URL)
+            image = await session.get_qr()
         except Exception as exc:
             print(f"  取图失败：{exc}，{QR_REFRESH_SECONDS} 秒后重试", flush=True)
             await asyncio.sleep(QR_REFRESH_SECONDS)
@@ -68,8 +68,8 @@ async def refresh_qr_until_scanned(session: BrowserSession, qr_path: str) -> str
         wait_until = min(QR_REFRESH_SECONDS, remaining)
         segment_end = time.monotonic() + wait_until
         while time.monotonic() < segment_end:
-            if session.已获授权码:
-                return session.已获授权码
+            if session.auth_code:
+                return session.auth_code
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
     raise TimeoutError(f"{SCAN_TIMEOUT_SECONDS} 秒内没有等到扫码完成")
@@ -111,7 +111,7 @@ async def main() -> int:
 
     step(1, "启动浏览器并打开授权页")
     async with BrowserSession(service_url, QQ_USER_AGENT, qr_path) as session:
-        await session.打开(QQ_LOGIN_URL)
+        await session.open(QQ_LOGIN_URL)
         print("授权页已打开", flush=True)
 
         step(2, "取二维码（持续刷新）")
@@ -124,13 +124,13 @@ async def main() -> int:
     save_credentials(platform_credentials, credentials_path)
 
     step(5, "登录营地并取账号信息")
-    async with CampClient() as 传输:
-        account = await 传输.login(platform_credentials=platform_credentials)
+    async with CampClient() as client:
+        account = await client.login(platform_credentials=platform_credentials)
         print(f"营地账号 ID：{account['营地ID']}", flush=True)
         print(f"令牌长度：{len(account['令牌'])}", flush=True)
         print(f"对称密钥长度：{len(account['对称密钥'])}", flush=True)
 
-        roles = await 传输.list_roles()
+        roles = await client.list_roles()
         print(f"该账号下的游戏角色数：{len(roles)}", flush=True)
         for role in roles:
             print(f"  - {role['名称']}（{role['区服描述']}）角色 ID={role['角色ID']}", flush=True)

@@ -99,7 +99,7 @@ class Test换码通知:
         # 扫到第 4 次才中：之前每次换完都要推一张新的
         browser = 假浏览器(换页脚本=[None, None, None, None], 扫到第几次=4)
         session = _会话(browser, refresh_seconds=0)
-        session.开始等待(on_done, on_refresh)
+        session.start_waiting(on_done, on_refresh)
         await _等结束(session)
 
         assert len(推出去的) >= 2, f"应多次推新码，实际 {len(推出去的)} 次"
@@ -122,7 +122,7 @@ class Test换码通知:
 
         browser = 假浏览器(扫到第几次=None)
         session = _会话(browser, refresh_seconds=1, timeout_seconds=5)
-        session.开始等待(on_done, on_refresh)
+        session.start_waiting(on_done, on_refresh)
         await asyncio.sleep(0.4)  # 远早于第一个刷新间隔
 
         assert 推出去的 == [], f"刷新间隔未到就不该推码，实际推了 {len(推出去的)} 张"
@@ -143,7 +143,7 @@ class Test换码通知:
 
         browser = 假浏览器(扫到第几次=2)
         session = _会话(browser, refresh_seconds=0)
-        session.开始等待(on_done, on_refresh)
+        session.start_waiting(on_done, on_refresh)
         await _等结束(session)
 
         # 扫到就停，不再取图
@@ -163,7 +163,7 @@ class Test换码通知:
         # 第一次换页报错，第二次正常且扫到了
         browser = 假浏览器(换页脚本=[RuntimeError("页面还没渲染完")], 扫到第几次=2)
         session = _会话(browser, refresh_seconds=0)
-        session.开始等待(on_done, on_refresh)
+        session.start_waiting(on_done, on_refresh)
         await _等结束(session)
 
         assert 完成的 == ["CODE-1"], "取图失败后应继续重试，而不是整体失败"
@@ -181,7 +181,7 @@ class Test失败处理:
 
         browser = 假浏览器()
         session = _会话(browser, refresh_seconds=0, timeout_seconds=0)
-        session.开始等待(
+        session.start_waiting(
             lambda 码: None,
             on_refresh,
             lambda exc: 记下.append(exc),
@@ -202,7 +202,7 @@ class Test失败处理:
 
         browser = 假浏览器()
         session = _会话(browser, refresh_seconds=0, timeout_seconds=0)
-        session.开始等待(lambda 码: None, on_refresh, on_error)
+        session.start_waiting(lambda 码: None, on_refresh, on_error)
         await _等结束(session)  # 不该抛
 
     async def test_取消不当成失败(self):
@@ -226,7 +226,7 @@ class Test失败处理:
             await asyncio.sleep(10)
 
         browser.reopen_page = 换页卡住
-        session.开始等待(lambda 码: None, on_refresh, lambda exc: 触发.append(exc))
+        session.start_waiting(lambda 码: None, on_refresh, lambda exc: 触发.append(exc))
         await asyncio.sleep(0)
         await session.close()
         assert 触发 == [], "主动取消不该走失败分支"
@@ -261,7 +261,7 @@ class Test关闭:
         async def on_refresh(image: str) -> None:
             pass
 
-        session.开始等待(lambda 码: None, on_refresh, lambda exc: None)
+        session.start_waiting(lambda 码: None, on_refresh, lambda exc: None)
         await asyncio.sleep(0)
         await session.close()  # 不该抛
 
@@ -293,7 +293,7 @@ class Test出码:
 
         session = QQScanSession("http://侧车:3000", 5)
         with pytest.raises(RuntimeError, match="授权页没加载出来"):
-            await session.出码()
+            await session.create_qr()
 
         assert 已关, "取图失败时必须把浏览器关掉"
         assert session._browser is None
@@ -318,7 +318,7 @@ class Test出码:
 
         session = QQScanSession("http://不存在的侧车:9999", 5)
         with pytest.raises(RuntimeError, match="连不上浏览器侧车"):
-            await session.出码()
+            await session.create_qr()
         assert session._browser is None
 
     async def test_没装_playwright_时错误要说清楚(self):
@@ -329,6 +329,6 @@ class Test出码:
         """
         session = QQScanSession("http://侧车:3000", 5)
         with pytest.raises(Exception) as 捕获:
-            await session.出码()
+            await session.create_qr()
         文本 = str(捕获.value)
         assert "playwright" in 文本, f"错误消息要说清缺什么：{文本}"

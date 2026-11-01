@@ -27,7 +27,7 @@ async def _request_page(client, camp_id: str, role_id: str, cursor: int) -> dict
     这个接口用 JSON 请求体，与走表单的角色列表不是一套。实测不带
     `encodeParam` 签名也能通，所以这里不签。
     """
-    headers = client._鉴权头(camp_id)
+    headers = client._auth_headers(camp_id)
     headers["Content-Type"] = "application/json; charset=UTF-8"
 
     payload = {
@@ -41,7 +41,7 @@ async def _request_page(client, camp_id: str, role_id: str, cursor: int) -> dict
     if role_id:
         payload["roleId"] = role_id
 
-    await client._等闸放行()
+    await client._await_gate()
 
     import json
 
@@ -51,22 +51,22 @@ async def _request_page(client, camp_id: str, role_id: str, cursor: int) -> dict
         json=payload,
     ) as response:
         text = await response.text()
-        decrypted = client._解密响应(text, response.headers)
+        decrypted = client._decrypt_response(text, response.headers)
 
     try:
         result = json.loads(decrypted)
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"战绩响应不是 JSON：{decrypted[:200]}") from exc
 
-    client._检查业务码(result)
+    client._check_business_code(result)
     return result
 
 
 async def fetch_battles(client, role_id: str = "", pages: int = 1) -> list[dict[str, Any]]:
     """取近期场次。页数越多翻得越深，受接口游标限制。"""
-    if client._账号 is None:
+    if client._account is None:
         raise RuntimeError("尚未登录营地账号")
-    camp_id = client._账号["营地ID"]
+    camp_id = client._account["营地ID"]
 
     all_matches: list[dict[str, Any]] = []
     cursor = 0

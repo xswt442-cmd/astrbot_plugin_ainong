@@ -49,8 +49,8 @@ class WechatQrSession:
         self._http = aiohttp.ClientSession(timeout=timeout)
 
         ticket = await self._fetch_ticket(_COMMON_HEADERS)
-        async with self._http.get(WECHAT_QR_URL, params=build_qr_query(ticket)) as 响应:
-            result = parse_qr_response(json.loads(await 响应.text()))
+        async with self._http.get(WECHAT_QR_URL, params=build_qr_query(ticket)) as response:
+            result = parse_qr_response(json.loads(await response.text()))
 
         self._uuid = result["uuid"]
         return result["二维码"]
@@ -61,8 +61,8 @@ class WechatQrSession:
         headers = dict(common_headers)
         headers["x-log-uid"] = str(uuid.uuid4()).upper()
 
-        async with self._http.post(SDK_TICKET_URL, headers=headers) as 响应:
-            payload = json.loads(await 响应.text())
+        async with self._http.post(SDK_TICKET_URL, headers=headers) as response:
+            payload = json.loads(await response.text())
 
         if payload.get("returnCode") != 0:
             raise RuntimeError(f"营地出票失败：{payload.get('returnMsg') or '未知原因'}")
@@ -76,8 +76,10 @@ class WechatQrSession:
         """轮询等用户扫码，拿到授权码后交给回调处理。"""
         deadline = time.monotonic() + timeout_seconds
         while time.monotonic() < deadline:
-            async with self._http.get(WECHAT_POLL_URL, params=build_poll_query(self._uuid)) as 响应:
-                state = parse_poll_status(json.loads(await 响应.text()))
+            async with self._http.get(
+                WECHAT_POLL_URL, params=build_poll_query(self._uuid)
+            ) as response:
+                state = parse_poll_status(json.loads(await response.text()))
 
             if state["授权码"]:
                 await on_done(state["授权码"])

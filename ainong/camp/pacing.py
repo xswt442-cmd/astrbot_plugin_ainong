@@ -100,7 +100,7 @@ class RateGate:
             self._accounts[account_id] = gate
         return gate
 
-    def 可用账号(self, account_ids: list[str]) -> str | None:
+    def available_account(self, account_ids: list[str]) -> str | None:
         """返回第一个不在冷却的账号。全在冷却时返回 None。"""
         for identifier in account_ids:
             if self.gate_for(identifier).can_send():

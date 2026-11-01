@@ -26,8 +26,8 @@ def extract_user_key(block: bytes) -> str:
     if not isinstance(payload, dict):
         raise ValueError(f"还原出的内容不是对象：{type(payload).__name__}")
 
-    密钥 = payload.get(_FIELD)
-    if not 密钥:
+    key = payload.get(_FIELD)
+    if not key:
         raise ValueError(f"还原出的 JSON 缺少 {_FIELD} 字段")
 
-    return str(密钥)
+    return str(key)
