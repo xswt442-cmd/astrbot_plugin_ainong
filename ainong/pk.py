@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["找对手", "不是标识的提及"]
+__all__ = ["find_opponent", "FAKE_MENTION_IDS"]
 
 # `<@1234>` 与 `<@!1234>` 两种写法都存在。长度下限用来滤掉 `<@1>` 这类噪声。
 _MENTION_IN_TEXT = re.compile(r"<@!?([A-Za-z0-9_-]{6,})>")
