@@ -62,9 +62,9 @@ def test_入口能解析():
 
 def test_通知在清理之前调用():
     """_通知 依赖 _事件 与 _会话标识，清理会 pop 掉它们。"""
-    片段 = _方法源码("Main", "_收到授权码")
-    最后一次通知 = 片段.rfind("_通知(")
-    清理位置 = 片段.rfind("_清理会话(")
+    片段 = _方法源码("Main", "_on_auth_code")
+    最后一次通知 = 片段.rfind("_notify(")
+    清理位置 = 片段.rfind("_cleanup_session(")
     assert 最后一次通知 != -1, "_收到授权码 里没有 _通知 调用"
     assert 清理位置 != -1, "_收到授权码 里没有 _清理会话 调用"
     assert 最后一次通知 < 清理位置, (
@@ -74,9 +74,9 @@ def test_通知在清理之前调用():
 
 def test_扫码失败里也是先通知再清理():
     """_扫码失败 里的顺序同样关键，这里最容易写反。"""
-    片段 = _方法源码("Main", "_扫码失败")
-    通知 = 片段.rfind("_通知(")
-    清理 = 片段.rfind("_清理会话(")
+    片段 = _方法源码("Main", "_on_scan_failed")
+    通知 = 片段.rfind("_notify(")
+    清理 = 片段.rfind("_cleanup_session(")
     assert 通知 != -1, "_扫码失败 里没有 _通知 调用"
     assert 清理 != -1, "_扫码失败 里没有 _清理会话 调用"
     assert 通知 < 清理, "_扫码失败 里先清理再通知，事件已被 pop，通知发不出去"
@@ -84,23 +84,23 @@ def test_扫码失败里也是先通知再清理():
 
 def test_清理会话清掉三样东西():
     """事件、会话标识、会话，三样都归它管。漏一样就会漏通知或泄漏对象。"""
-    for 行 in _方法体("Main", "_清理会话"):
+    for 行 in _方法体("Main", "_cleanup_session"):
         if isinstance(行, ast.Expr) and isinstance(行.value, ast.Await):
             行 = 行.value.value
         if isinstance(行, ast.Call) and isinstance(行.func, ast.Attribute):
             if 行.func.attr == "pop" and isinstance(行.func.value, ast.Attribute):
-                assert 行.func.value.attr in {"_事件", "_会话标识"}, (
+                assert 行.func.value.attr in {"_events", "_origins"}, (
                     f"_清理会话 里 pop 了 {行.func.value.attr}，只该清 _事件 与 _会话标识"
                 )
 
 
 def test_回调是单参协程():
     """等授权码 按单参调用回调，传双参进去就是 TypeError。"""
-    片段 = _方法源码("Main", "_绑定")
-    assert "def _完成(" in 片段, "绑定 里的回调应是只收一个参数的协程"
-    assert "self._收到授权码(用户," in 片段, "回调里要把用户标识传下去"
+    片段 = _方法源码("Main", "_bind")
+    assert "def _done(" in 片段, "绑定 里的回调应是只收一个参数的协程"
+    assert "self._on_auth_code(user_id," in 片段, "回调里要把用户标识传下去"
     # 不能直接把双参方法当回调传出去
-    assert "开始等待(self._收到授权码" not in 片段, (
+    assert "start_waiting(self._on_auth_code" not in 片段, (
         "别把 _收到授权码 直接当回调传，等授权码 只传一个参数"
     )
 
@@ -118,7 +118,7 @@ def test_QQ_回调要_await_换票():
     两者都发生在**扫码成功之后**，表现是"扫完了却报错、绑不上"，日志里只有
     一行 `扫码等待失败`。
     """
-    片段 = _方法源码("Main", "_绑定")
+    片段 = _方法源码("Main", "_bind")
     assert "self._完成" not in 片段, "`_完成` 是局部函数，写 self._完成 会 AttributeError"
     assert "await exchange_platform_credentials(" in 片段, "换票必须 await，否则传下去的是协程对象"
 
@@ -153,7 +153,7 @@ def test_PK_从消息里找对手而不是命令参数():
     assert "find_opponent(event.get_messages()" in 片段.replace("\n", ""), (
         "对手要用 find_opponent 从消息里捡，别只读命令参数"
     )
-    assert "get_self_id" in _方法源码("Main", "_机器人标识"), (
+    assert "get_self_id" in _方法源码("Main", "_bot_id"), (
         "要把机器人自己的标识排掉，否则「@机器人 PK @某人」会拿机器人当对手"
     )
 
@@ -167,7 +167,7 @@ def test_PK_支持按昵称找对手():
     """
     片段 = _方法源码("Main", "PK")
     assert "find_by_nickname" in 片段, "只靠 @ 定位对手，在 QQ 官方平台用不了"
-    assert "_读战绩与统计" in 片段, "对手只有凭据记录，没有用户标识"
+    assert "_fetch_battles_with_stats" in 片段, "对手只有凭据记录，没有用户标识"
     assert "contrast_points" in 片段, "逐项对比要由代码算，交给模型它会端水"
 
 
@@ -209,7 +209,7 @@ def test_绑定_保留旧指令_作别名():
 
 def test_侧车地址来自配置():
     """QQ 要连侧车，地址不能硬编码——部署时容器名可能不同。"""
-    片段 = _方法源码("Main", "_侧车地址")
+    片段 = _方法源码("Main", "_sidecar_url")
     assert "self.config.get" in 片段, "侧车地址应从配置读，不要写死"
 
 
@@ -224,8 +224,8 @@ def test_有改昵称的指令():
 
 def test_昵称写入的是凭据记录而不是别处():
     """PK 按昵称找人走的是凭据仓库，名字要落在同一份记录里。"""
-    片段 = _方法源码("Main", "昵称")
-    assert "_凭据.write" in 片段, "名字要写进凭据记录，否则 PK 找不到"
+    片段 = _方法源码("Main", "nickname")
+    assert "_store.write" in 片段, "名字要写进凭据记录，否则 PK 找不到"
     assert "昵称" in 片段
 
 
@@ -235,8 +235,8 @@ def test_有开一局指令():
 
 def test_开一局胜负由代码抽():
     """胜负不交给模型定：模型没有随机性，连开十局都是「超神带飞」。"""
-    片段 = _方法源码("Main", "开一局")
-    assert "抽对局结果" in 片段, "胜负要按真实胜率抽好再交给模型"
+    片段 = _方法源码("Main", "play_match_cmd")
+    assert "draw_outcome" in 片段, "胜负要按真实胜率抽好再交给模型"
     assert "match_prompt" in 片段
 
 
@@ -279,25 +279,25 @@ class Test有没有数据靠返回值判断:
     """
 
     def test_读战绩返回文本与统计字典(self):
-        片段 = _方法源码("Main", "_读战绩")
+        片段 = _方法源码("Main", "_fetch_battles")
         assert "tuple[str, dict[str, Any] | None]" in 片段
         assert "'还没绑定，先发 /爱农 绑定微信 或 绑定QQ。', None" in 片段
 
     def test_没有场次时统计字典是_None(self):
-        片段 = _方法源码("Main", "_读战绩与统计")
+        片段 = _方法源码("Main", "_fetch_battles_with_stats")
         assert "return (text, None)" in 片段
         assert "return (f'读取战绩失败：{exc}', None)" in 片段
 
     def test_锐评看统计字典而不是文本(self):
-        assert "if stats is None:" in _方法源码("Main", "锐评")
+        assert "if stats is None:" in _方法源码("Main", "review_cmd")
 
     def test_开一局看统计字典(self):
-        assert "if stats is None:" in _方法源码("Main", "开一局")
+        assert "if stats is None:" in _方法源码("Main", "play_match_cmd")
 
     def test_PK_两边都看统计字典(self):
         片段 = _方法源码("Main", "PK")
-        assert "if 自己统计 is None:" in 片段
-        assert "if 对手统计 is None:" in 片段
+        assert "if my_stats is None:" in 片段
+        assert "if opponent_stats is None:" in 片段
 
     def test_前缀判断已经不在了(self):
         """那个判断被统计字典取代了，留着会有人以为还能用。"""
@@ -326,7 +326,7 @@ def _别名集() -> set[str]:
 
 
 def _帮助块() -> str:
-    起点 = 源码.index('_帮助文本 = """') + len('_帮助文本 = """')
+    起点 = 源码.index('_HELP_TEXT = """') + len('_HELP_TEXT = """')
     return 源码[起点 : 源码.index('"""', 起点)]
 
 
@@ -376,8 +376,8 @@ class Test落空兜底:
         message_str 仍是 `/爱农 战绩`，组名 `爱农` 匹配不上，整条指令静默
         失败。加一个带斜杠的组别名，两种写法都能进。
         """
-        assert "_组别名" in 源码
-        assert 'f"/{_组名}"' in 源码
+        assert "_GROUP_ALIASES" in 源码
+        assert 'f"/{_GROUP}"' in 源码
 
     def test_兜底_filter_只_return_True(self):
         """`CustomFilter.filter` 返回 False 会让整个指令组被跳过。
@@ -385,7 +385,7 @@ class Test落空兜底:
         返回值语义是「这条消息我管不管」，不是「命中没有」。写成「命中返回
         False」时 `/爱农 战绩` 完全没反应。
         """
-        方法 = _方法节点("_落空兜底", "filter")
+        方法 = _方法节点("_MissFallbackFilter", "filter")
         返回 = [
             节点.value.value
             for 节点 in ast.walk(方法)
@@ -478,13 +478,13 @@ class Test审核合规:
     """市场审核的硬要求：数据目录必须是 `plugin_data/<plugin_name>`。"""
 
     def test_数据目录用插件名(self):
-        assert "StarTools.get_data_dir(_插件名)" in 源码
-        assert '_插件名 = "astrbot_plugin_ainong"' in 源码
+        assert "StarTools.get_data_dir(_PLUGIN_NAME)" in 源码
+        assert '_PLUGIN_NAME = "astrbot_plugin_ainong"' in 源码
         assert '"plugin_data" / "ainong"' not in 源码
 
     def test_旧目录会被迁移(self):
-        assert "_迁移旧凭据(目录)" in 源码
-        assert '_旧数据目录名 = "ainong"' in 源码
+        assert "_migrate_legacy_credentials(directory)" in 源码
+        assert '_LEGACY_DATA_DIR = "ainong"' in 源码
 
 
 class Test空指令给帮助:
@@ -507,7 +507,7 @@ class Test空指令给帮助:
             assert not is_bare_command(消息, "爱农"), 消息
 
     def test_过滤器回帮助而不是落空提示(self):
-        体 = 源码[源码.index("class _落空兜底") :]
+        体 = 源码[源码.index("class _MissFallbackFilter") :]
         体 = 体[: 体.index("class Main(")]
         assert "is_bare_command(" in 体
-        assert "_帮助文本" in 体, "空指令要回帮助，不能只说「不是子命令」"
+        assert "_HELP_TEXT" in 体, "空指令要回帮助，不能只说「不是子命令」"
