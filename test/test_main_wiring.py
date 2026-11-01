@@ -263,9 +263,9 @@ class Test日志出口:
         """auth/ 与 camp/ 不 import astrbot，日志出口必须自己从框架取。
 
         审核规则是「logger 必须且只能从 astrbot.api 导入」。钩子只在本地单测
-        里接管，运行期由 `日志.py` 直接拿框架 logger。
+        里接管，运行期由 `log.py` 直接拿框架 logger。
         """
-        出口 = (入口.parent / "ainong" / "日志.py").read_text(encoding="utf-8")
+        出口 = (入口.parent / "ainong" / "log.py").read_text(encoding="utf-8")
         assert re.search(r"^\s*from astrbot\.api import logger", 出口, re.M)
         assert not re.search(r"^\s*(?:import|from)\s+logging\b", 出口, re.M)
 
@@ -361,12 +361,12 @@ class Test落空兜底:
         raise AssertionError("main.py 里没有 Main 类")
 
     def test_兜底别名清单与指令一致(self):
-        """`ainong.兜底.子命令名` 是手抄的，main.py 改了别名忘了改它，
+        """`ainong.fallback.子命令名` 是手抄的，main.py 改了别名忘了改它，
         用户打那个别名就会拿到一句「不是子命令」。"""
-        from ainong.兜底 import 子命令名
+        from ainong.fallback import SUBCOMMANDS
 
         实际 = _别名集()
-        缺 = 实际 - 子命令名
+        缺 = 实际 - SUBCOMMANDS
         assert not 缺, f"这些指令/别名没写进 兜底.子命令名：{sorted(缺)}"
 
     def test_组别名带上斜杠(self):
@@ -395,7 +395,7 @@ class Test落空兜底:
         # 命中必须掐掉事件，否则消息照样漏给模型
         assert "event.stop_event()" in ast.unparse(方法)
         # 必须先判「关不关我事」再动手，否则会掐掉别的插件的指令
-        assert "以组名开头" in ast.unparse(方法)
+        assert "starts_with_group" in ast.unparse(方法)
 
 
 class Test源码卫生:
@@ -495,19 +495,19 @@ class Test空指令给帮助:
     """
 
     def test_只发组名算空指令(self):
-        from ainong.兜底 import 是否空指令
+        from ainong.fallback import is_bare_command
 
         for 消息 in ("/爱农", "爱农", "/爱农   ", "爱农 "):
-            assert 是否空指令(消息, "爱农"), 消息
+            assert is_bare_command(消息, "爱农"), 消息
 
     def test_带参数或别人的消息不算(self):
-        from ainong.兜底 import 是否空指令
+        from ainong.fallback import is_bare_command
 
         for 消息 in ("/爱农 战绩", "爱农战绩", "/爱瓦 状态", "今天天气不错", ""):
-            assert not 是否空指令(消息, "爱农"), 消息
+            assert not is_bare_command(消息, "爱农"), 消息
 
     def test_过滤器回帮助而不是落空提示(self):
         体 = 源码[源码.index("class _落空兜底") :]
         体 = 体[: 体.index("class Main(")]
-        assert "是否空指令(" in 体
+        assert "is_bare_command(" in 体
         assert "_帮助文本" in 体, "空指令要回帮助，不能只说「不是子命令」"

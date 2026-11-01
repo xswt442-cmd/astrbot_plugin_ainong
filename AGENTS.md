@@ -26,8 +26,8 @@
 - `ainong/prompts.py` — 锐评、PK、开一局的提示词（独立成模块以便单测）
 - `ainong/pk.py` — PK 对手标识解析
 - `ainong/storage.py` — 凭据与绑定关系
-- `ainong/兜底.py` — 指令落空的判据与提示
-- `ainong/日志.py` — 供不 import astrbot 的模块使用的日志出口
+- `ainong/fallback.py` — 指令落空的判据与提示
+- `ainong/log.py` — 供不 import astrbot 的模块使用的日志出口
 - `ainong/verify/` — 可行性验证脚本，不参与运行
 - `test/` — pytest 用例与真实响应快照
 - `deploy/` — 浏览器服务的 compose 片段、Dockerfile、seccomp 配置
@@ -81,7 +81,7 @@
 
 插件规范要求 `logger` 只能从 `astrbot.api` 导入，**禁止使用 Python 内置 `logging`**。v0.1.14 上架审核因此被驳回：`ainong/auth/scan_session.py` 在模块顶层 `import logging`，`qq_login.py` 在异常处理中重复引入，两者都在发布包内，只检查 `main.py` 发现不了。
 
-`ainong/auth/` 与 `ainong/camp/` 不 import astrbot（本地 pytest 需要直接运行），日志走 `ainong/日志.py`：`main.py` 在 `__init__` 中 `挂日志(lambda 级别, 一句: getattr(logger, 级别)(f"[ainong] {一句}"))`，模块内用 `记("warning", "……")`。`aiva/transport.py` 是同一做法。
+`ainong/auth/` 与 `ainong/camp/` 不 import astrbot（本地 pytest 需要直接运行），日志走 `ainong/log.py`：`main.py` 在 `__init__` 中 `挂日志(lambda 级别, 一句: getattr(logger, 级别)(f"[ainong] {一句}"))`，模块内用 `记("warning", "……")`。`aiva/transport.py` 是同一做法。
 
 约束由 `test_main_wiring.py` 的 `Test日志出口` 扫描整个包校验。
 

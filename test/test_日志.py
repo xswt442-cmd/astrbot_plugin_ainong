@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from ainong.auth.scan_session import 扫码会话
-from ainong.日志 import 挂日志, 记
+from ainong.log import log_msg, set_log_hook
 
 
 class _假出码会话:
@@ -30,28 +30,28 @@ class _假出码会话:
 def _用完摘钩子():
     """钩子是模块级全局，用例之间不能互相污染。"""
     yield
-    挂日志(None)
+    set_log_hook(None)
 
 
 class Test记:
     def test_没挂钩子时静默(self):
         """本地单测就是这种情况：没有 astrbot，也没有钩子。"""
-        记("warning", "没人听")
+        log_msg("warning", "没人听")
 
     def test_挂钩子后收到级别与内容(self):
         收到 = []
-        挂日志(lambda 级别, 一句: 收到.append((级别, 一句)))
+        set_log_hook(lambda 级别, 一句: 收到.append((级别, 一句)))
 
-        记("error", "出事了")
+        log_msg("error", "出事了")
 
         assert 收到 == [("error", "出事了")]
 
     def test_可以摘掉钩子(self):
         收到 = []
-        挂日志(lambda 级别, 一句: 收到.append(一句))
-        挂日志(None)
+        set_log_hook(lambda 级别, 一句: 收到.append(一句))
+        set_log_hook(None)
 
-        记("warning", "没人听")
+        log_msg("warning", "没人听")
 
         assert 收到 == []
 
@@ -61,7 +61,7 @@ class Test真出问题时留得下日志:
 
     async def test_出错回调失败时写一条_error(self):
         收到 = []
-        挂日志(lambda 级别, 一句: 收到.append((级别, 一句)))
+        set_log_hook(lambda 级别, 一句: 收到.append((级别, 一句)))
 
         async def 行为(超时秒, 完成):
             raise RuntimeError("二维码已失效")
@@ -79,7 +79,7 @@ class Test真出问题时留得下日志:
 
     async def test_没有出错回调时写一条_warning(self):
         收到 = []
-        挂日志(lambda 级别, 一句: 收到.append((级别, 一句)))
+        set_log_hook(lambda 级别, 一句: 收到.append((级别, 一句)))
 
         async def 行为(超时秒, 完成):
             raise TimeoutError("扫码超时")

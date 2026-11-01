@@ -25,13 +25,19 @@ from .ainong.auth.qq_login import QQ扫码会话, 换取平台凭据
 from .ainong.auth.scan_session import 扫码会话
 from .ainong.camp.battles import 读战绩数据
 from .ainong.camp.transport import 营地传输
+from .ainong.fallback import (
+    is_bare_command,
+    is_command_miss,
+    leftover_arg,
+    miss_hint,
+    starts_with_group,
+)
 from .ainong.pk import 找对手
 from .ainong.prompts import PK提示, 开一局提示, 锐评提示
 from .ainong.stats import 占优项数, 对比文本, 对比要点, 抽对局结果
 from .ainong.storage import CredentialStore, clean_nickname
-from .ainong.兜底 import 以组名开头, 取落空参数, 是否空指令, 是否落空, 落空提示
 
-# 指令组名。改这里要同时改 `_帮助文本` 的开头与 `ainong/兜底.py` 的取参函数。
+# 指令组名。改这里要同时改 `_帮助文本` 的开头与 `ainong/fallback.py` 的取参函数。
 _组名 = "爱农"
 
 # 组名别名。QQ 官方适配器在「@机器人 + 指令」这条路径上走的是 At 唤醒分支，
@@ -122,23 +128,23 @@ class _落空兜底(CustomFilter):
     `filter` 的返回值语义是「这条消息我管不管」，**不是**「我有没有命中」——
     `CommandGroupFilter.filter` 里 `if not self.custom_filter_ok(...): return False`，
     返回 False 会把整个指令组毙掉。所以所有出口都 return True：不归我管就
-    立刻放行（这一步不能省，见 `ainong.兜底.以组名开头`），命中就自己给结果。
+    立刻放行（这一步不能省，见 `ainong.fallback.以组名开头`），命中就自己给结果。
     """
 
     def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
         文本 = getattr(event, "message_str", "") or ""
         # 这条过滤器对**每一条消息**都会跑（CommandGroupFilter 先跑
         # custom_filter_ok 再检查组名），所以第一件事是判断关不关我事。
-        if not 以组名开头(文本, _组名):
+        if not starts_with_group(文本, _组名):
             return True
-        if 是否空指令(文本, _组名):
+        if is_bare_command(文本, _组名):
             # 只发了「/爱农」：回帮助。交给框架会甩一串「参数不足」加各指令的
             # docstring，用户看到的是内部说明，不是能发什么。
             event.set_result(MessageEventResult().message(_帮助文本))
             event.stop_event()
             return True
-        if 是否落空(文本, _组名):
-            event.set_result(MessageEventResult().message(落空提示(取落空参数(文本, _组名))))
+        if is_command_miss(文本, _组名):
+            event.set_result(MessageEventResult().message(miss_hint(leftover_arg(文本, _组名))))
             event.stop_event()
         return True
 
