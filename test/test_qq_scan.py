@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-from ainong.auth.qq_login import QQ扫码会话
+from ainong.auth.qq_login import QQScanSession
 
 
 class 假浏览器:
@@ -33,18 +33,18 @@ class 假浏览器:
         self.取图次数 = 0
         self.已关 = False
 
-    async def 换页重开(self, url: str) -> None:
+    async def reopen_page(self, url: str) -> None:
         self.轮次 += 1
         if self.换页脚本:
             结果 = self.换页脚本.pop(0)
             if isinstance(结果, Exception):
                 raise 结果
 
-    async def 取二维码(self) -> str:
+    async def get_qr(self) -> str:
         self.取图次数 += 1
         return f"图片-{self.取图次数}"
 
-    async def 打开(self, url: str) -> None:
+    async def open(self, url: str) -> None:
         pass
 
     async def __aenter__(self):
@@ -54,7 +54,7 @@ class 假浏览器:
         self.已关 = True
 
     @property
-    def 已获授权码(self) -> str | None:
+    def auth_code(self) -> str | None:
         if self.扫到第几次 is None:
             return None
         if self.轮次 >= self.扫到第几次:
@@ -62,21 +62,21 @@ class 假浏览器:
         return None
 
 
-def _会话(浏览器: 假浏览器, 刷新秒: int = 0, 超时秒: int = 5) -> QQ扫码会话:
-    会话 = QQ扫码会话("http://侧车:3000", 超时秒, 刷新秒)
-    会话._浏览器 = 浏览器
-    return 会话
+def _会话(browser: 假浏览器, refresh_seconds: int = 0, timeout_seconds: int = 5) -> QQScanSession:
+    session = QQScanSession("http://侧车:3000", timeout_seconds, refresh_seconds)
+    session._browser = browser
+    return session
 
 
-async def _等结束(会话: QQ扫码会话, 容忍异常: bool = False) -> None:
-    task = 会话._待等
+async def _等结束(session: QQScanSession, 容忍异常: bool = False) -> None:
+    task = session._pending
     assert task is not None, "还没开始等待"
     try:
         await task
     except BaseException:
         if not 容忍异常:
             raise
-        会话._待等 = None
+        session._pending = None
 
 
 class Test换码通知:
@@ -90,17 +90,17 @@ class Test换码通知:
         async def 换页(url: str) -> None:
             pass
 
-        async def 换码通知(图片: str) -> None:
-            推出去的.append(图片)
+        async def on_refresh(image: str) -> None:
+            推出去的.append(image)
 
-        async def 完成(凭据) -> None:
+        async def on_done(凭据) -> None:
             return None
 
         # 扫到第 4 次才中：之前每次换完都要推一张新的
-        浏览器 = 假浏览器(换页脚本=[None, None, None, None], 扫到第几次=4)
-        会话 = _会话(浏览器, 刷新秒=0)
-        会话.开始等待(完成, 换码通知)
-        await _等结束(会话)
+        browser = 假浏览器(换页脚本=[None, None, None, None], 扫到第几次=4)
+        session = _会话(browser, refresh_seconds=0)
+        session.开始等待(on_done, on_refresh)
+        await _等结束(session)
 
         assert len(推出去的) >= 2, f"应多次推新码，实际 {len(推出去的)} 次"
         assert len(set(推出去的)) == len(推出去的), "每次推的应是不同的码"
@@ -114,20 +114,20 @@ class Test换码通知:
         """
         推出去的 = []
 
-        async def 换码通知(图片: str) -> None:
-            推出去的.append(图片)
+        async def on_refresh(image: str) -> None:
+            推出去的.append(image)
 
-        async def 完成(凭据) -> None:
+        async def on_done(凭据) -> None:
             return None
 
-        浏览器 = 假浏览器(扫到第几次=None)
-        会话 = _会话(浏览器, 刷新秒=1, 超时秒=5)
-        会话.开始等待(完成, 换码通知)
+        browser = 假浏览器(扫到第几次=None)
+        session = _会话(browser, refresh_seconds=1, timeout_seconds=5)
+        session.开始等待(on_done, on_refresh)
         await asyncio.sleep(0.4)  # 远早于第一个刷新间隔
 
         assert 推出去的 == [], f"刷新间隔未到就不该推码，实际推了 {len(推出去的)} 张"
-        assert 浏览器.取图次数 == 0, "更不该在用户还没看第一张时就去取第二张"
-        await 会话.close()
+        assert browser.取图次数 == 0, "更不该在用户还没看第一张时就去取第二张"
+        await session.close()
 
     async def test_扫到就停不再换码(self):
         推出去的 = []
@@ -135,36 +135,36 @@ class Test换码通知:
         async def 换页(url: str) -> None:
             pass
 
-        async def 换码通知(图片: str) -> None:
-            推出去的.append(图片)
+        async def on_refresh(image: str) -> None:
+            推出去的.append(image)
 
-        async def 完成(凭据) -> None:
+        async def on_done(凭据) -> None:
             return None
 
-        浏览器 = 假浏览器(扫到第几次=2)
-        会话 = _会话(浏览器, 刷新秒=0)
-        会话.开始等待(完成, 换码通知)
-        await _等结束(会话)
+        browser = 假浏览器(扫到第几次=2)
+        session = _会话(browser, refresh_seconds=0)
+        session.开始等待(on_done, on_refresh)
+        await _等结束(session)
 
         # 扫到就停，不再取图
-        assert 浏览器.取图次数 <= 2, f"扫到后不该继续取图，实际 {浏览器.取图次数} 次"
+        assert browser.取图次数 <= 2, f"扫到后不该继续取图，实际 {browser.取图次数} 次"
 
     async def test_取图失败不放弃整轮(self):
         """单次取图失败只是这一轮不行，不能让整场扫码崩掉。"""
         推出去的 = []
         完成的 = []
 
-        async def 换码通知(图片: str) -> None:
-            推出去的.append(图片)
+        async def on_refresh(image: str) -> None:
+            推出去的.append(image)
 
-        async def 完成(凭据) -> None:
+        async def on_done(凭据) -> None:
             完成的.append(凭据)
 
         # 第一次换页报错，第二次正常且扫到了
-        浏览器 = 假浏览器(换页脚本=[RuntimeError("页面还没渲染完")], 扫到第几次=2)
-        会话 = _会话(浏览器, 刷新秒=0)
-        会话.开始等待(完成, 换码通知)
-        await _等结束(会话)
+        browser = 假浏览器(换页脚本=[RuntimeError("页面还没渲染完")], 扫到第几次=2)
+        session = _会话(browser, refresh_seconds=0)
+        session.开始等待(on_done, on_refresh)
+        await _等结束(session)
 
         assert 完成的 == ["CODE-1"], "取图失败后应继续重试，而不是整体失败"
 
@@ -176,17 +176,17 @@ class Test失败处理:
         async def 换页(url: str) -> None:
             pass
 
-        async def 换码通知(图片: str) -> None:
+        async def on_refresh(image: str) -> None:
             pass
 
-        浏览器 = 假浏览器()
-        会话 = _会话(浏览器, 刷新秒=0, 超时秒=0)
-        会话.开始等待(
+        browser = 假浏览器()
+        session = _会话(browser, refresh_seconds=0, timeout_seconds=0)
+        session.开始等待(
             lambda 码: None,
-            换码通知,
+            on_refresh,
             lambda exc: 记下.append(exc),
         )
-        await _等结束(会话)
+        await _等结束(session)
         assert len(记下) == 1
         assert isinstance(记下[0], TimeoutError)
 
@@ -194,16 +194,16 @@ class Test失败处理:
         async def 换页(url: str) -> None:
             pass
 
-        async def 换码通知(图片: str) -> None:
+        async def on_refresh(image: str) -> None:
             pass
 
-        async def 出错(exc) -> None:
+        async def on_error(exc) -> None:
             raise ValueError("通知又失败了")
 
-        浏览器 = 假浏览器()
-        会话 = _会话(浏览器, 刷新秒=0, 超时秒=0)
-        会话.开始等待(lambda 码: None, 换码通知, 出错)
-        await _等结束(会话)  # 不该抛
+        browser = 假浏览器()
+        session = _会话(browser, refresh_seconds=0, timeout_seconds=0)
+        session.开始等待(lambda 码: None, on_refresh, on_error)
+        await _等结束(session)  # 不该抛
 
     async def test_取消不当成失败(self):
         """关闭会话时主动取消，不该触发"扫码没走完"。"""
@@ -212,41 +212,41 @@ class Test失败处理:
         async def 换页(url: str) -> None:
             pass
 
-        async def 换码通知(图片: str) -> None:
+        async def on_refresh(image: str) -> None:
             pass
 
-        async def 行为(超时秒, 完成):
+        async def 行为(timeout_seconds, on_done):
             await asyncio.sleep(10)
 
-        浏览器 = 假浏览器()
-        会话 = _会话(浏览器, 刷新秒=1)
+        browser = 假浏览器()
+        session = _会话(browser, refresh_seconds=1)
 
         # 造一个永远换不完的循环
         async def 换页卡住(url: str) -> None:
             await asyncio.sleep(10)
 
-        浏览器.换页重开 = 换页卡住
-        会话.开始等待(lambda 码: None, 换码通知, lambda exc: 触发.append(exc))
+        browser.reopen_page = 换页卡住
+        session.开始等待(lambda 码: None, on_refresh, lambda exc: 触发.append(exc))
         await asyncio.sleep(0)
-        await 会话.close()
+        await session.close()
         assert 触发 == [], "主动取消不该走失败分支"
 
 
 class Test关闭:
     async def test_关闭会关掉浏览器并清空(self):
-        浏览器 = 假浏览器()
-        会话 = _会话(浏览器)
-        await 会话.close()
-        assert 浏览器.已关
-        assert 会话._浏览器 is None
+        browser = 假浏览器()
+        session = _会话(browser)
+        await session.close()
+        assert browser.已关
+        assert session._browser is None
 
     async def test_重复关闭不报错(self):
-        会话 = _会话(假浏览器())
-        await 会话.close()
-        await 会话.close()
+        session = _会话(假浏览器())
+        await session.close()
+        await session.close()
 
     async def test_没出码也能关闭(self):
-        await QQ扫码会话("http://侧车:3000", 5).close()
+        await QQScanSession("http://侧车:3000", 5).close()
 
     async def test_关闭时会话仍在轮询也不报错(self):
         """取消是异步的，立刻关浏览器可能让正在取图的那一下抛连接错误。"""
@@ -254,16 +254,16 @@ class Test关闭:
         async def 换页卡住(url: str) -> None:
             await asyncio.sleep(10)
 
-        浏览器 = 假浏览器()
-        浏览器.换页重开 = 换页卡住
-        会话 = _会话(浏览器, 刷新秒=1)
+        browser = 假浏览器()
+        browser.reopen_page = 换页卡住
+        session = _会话(browser, refresh_seconds=1)
 
-        async def 换码通知(图片: str) -> None:
+        async def on_refresh(image: str) -> None:
             pass
 
-        会话.开始等待(lambda 码: None, 换码通知, lambda exc: None)
+        session.开始等待(lambda 码: None, on_refresh, lambda exc: None)
         await asyncio.sleep(0)
-        await 会话.close()  # 不该抛
+        await session.close()  # 不该抛
 
 
 class Test出码:
@@ -278,23 +278,25 @@ class Test出码:
             async def __aenter__(self):
                 return self
 
-            async def 打开(self, url: str) -> None:
+            async def open(self, url: str) -> None:
                 pass
 
-            async def 取二维码(self) -> str:
+            async def get_qr(self) -> str:
                 raise RuntimeError("授权页没加载出来")
 
             async def __aexit__(self, *exc: object) -> None:
                 已关.append(True)
 
-        monkeypatch.setattr("ainong.auth.qq_login.浏览器会话", lambda *a, **kw: 会失败的浏览器())
+        monkeypatch.setattr(
+            "ainong.auth.qq_login.BrowserSession", lambda *a, **kw: 会失败的浏览器()
+        )
 
-        会话 = QQ扫码会话("http://侧车:3000", 5)
+        session = QQScanSession("http://侧车:3000", 5)
         with pytest.raises(RuntimeError, match="授权页没加载出来"):
-            await 会话.出码()
+            await session.出码()
 
         assert 已关, "取图失败时必须把浏览器关掉"
-        assert 会话._浏览器 is None
+        assert session._browser is None
 
     async def test_浏览器启动失败也不留下会话(self, monkeypatch):
         """`__aenter__` 自己失败时不能把半启动的浏览器挂在会话上。
@@ -310,12 +312,14 @@ class Test出码:
             async def __aexit__(self, *exc: object) -> None:
                 pass
 
-        monkeypatch.setattr("ainong.auth.qq_login.浏览器会话", lambda *a, **kw: 起不来的浏览器())
+        monkeypatch.setattr(
+            "ainong.auth.qq_login.BrowserSession", lambda *a, **kw: 起不来的浏览器()
+        )
 
-        会话 = QQ扫码会话("http://不存在的侧车:9999", 5)
+        session = QQScanSession("http://不存在的侧车:9999", 5)
         with pytest.raises(RuntimeError, match="连不上浏览器侧车"):
-            await 会话.出码()
-        assert 会话._浏览器 is None
+            await session.出码()
+        assert session._browser is None
 
     async def test_没装_playwright_时错误要说清楚(self):
         """playwright 在可选依赖组里。没装时要报「没装」，不是 ModuleNotFoundError。
@@ -323,8 +327,8 @@ class Test出码:
         ModuleNotFoundError 直接透给用户的话，他看到的是英文的模块名，
         不知道该做什么。
         """
-        会话 = QQ扫码会话("http://侧车:3000", 5)
+        session = QQScanSession("http://侧车:3000", 5)
         with pytest.raises(Exception) as 捕获:
-            await 会话.出码()
+            await session.出码()
         文本 = str(捕获.value)
         assert "playwright" in 文本, f"错误消息要说清缺什么：{文本}"

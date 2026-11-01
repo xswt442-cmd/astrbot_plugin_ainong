@@ -26,9 +26,9 @@ import aiohttp
 from ..auth.ysdk import YSDK_URL, build_auth_headers
 from ..camp.transport import CampClient
 from ..log import log_msg
-from .browser import 浏览器会话
+from .browser import BrowserSession
 
-__all__ = ["QQ扫码会话", "QQ_APP_ID", "QQ_LOGIN_URL", "QQ_USER_AGENT"]
+__all__ = ["QQScanSession", "QQ_APP_ID", "QQ_LOGIN_URL", "QQ_USER_AGENT"]
 
 QQ_APP_ID = "1105200115"
 QQ_LOGIN_URL = (
@@ -45,24 +45,25 @@ QQ_USER_AGENT = (
 
 # 二维码寿命远短于直觉：扫完手机端还要经一次 txz.qq.com 跳转才回到授权页，
 # 这段往返吃掉大半有效期。刷新间隔必须比真实寿命短。
-默认刷新秒 = 25
-轮询间隔秒 = 1
+DEFAULT_REFRESH_SECONDS = 25
+POLL_INTERVAL_SECONDS = 1
 
 
-async def 换取平台凭据(code: str) -> dict[str, str]:
+async def exchange_platform_credentials(code: str) -> dict[str, str]:
     """授权码换 YSDK 平台凭据。纯 HTTP，不走浏览器。"""
     timestamp = str(int(time.time()))
     body = json.dumps({"appID": QQ_APP_ID, "loginCode": code}, separators=(",", ":"))
 
-    async with aiohttp.ClientSession() as 会话:
-        async with 会话.post(
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
             YSDK_URL, headers=build_auth_headers(body, timestamp), data=body.encode("utf-8")
         ) as response:
-            载荷 = json.loads(await response.text())
+            payload = json.loads(await response.text())
 
-    data = 载荷.get("data") or {}
-    if 载荷.get("code") != 0 or data.get("ret") != 0:
-        raise RuntimeError(f"换票失败：{载荷.get('errmsg') or data.get('message') or '未知原因'}")
+    data = payload.get("data") or {}
+    if payload.get("code") != 0 or data.get("ret") != 0:
+        reason = payload.get("errmsg") or data.get("message") or "未知原因"
+        raise RuntimeError(f"换票失败：{reason}")
 
     return {
         "accessToken": data["accessToken"],
@@ -72,13 +73,13 @@ async def 换取平台凭据(code: str) -> dict[str, str]:
     }
 
 
-async def 登录营地(platform_credentials: dict[str, str]) -> dict[str, Any]:
+async def login_camp(platform_credentials: dict[str, str]) -> dict[str, Any]:
     """平台凭据换营地账号。失败时关掉传输层，不留悬空的连接。"""
     async with CampClient() as 传输:
         return await 传输.login(platform_credentials=platform_credentials)
 
 
-class QQ扫码会话:
+class QQScanSession:
     """一次 QQ 扫码绑定会话。
 
     与微信那条一样是两步：先出码立刻返回，后台等扫码。差别在于二维码要
@@ -87,17 +88,17 @@ class QQ扫码会话:
 
     def __init__(
         self,
-        服务地址: str,
-        超时秒: int,
-        刷新秒: int = 默认刷新秒,
-        二维码路径: str = "",
+        service_url: str,
+        timeout_seconds: int,
+        refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
+        qr_path: str = "",
     ) -> None:
-        self._服务地址 = 服务地址
-        self._超时 = 超时秒
-        self._刷新秒 = 刷新秒
-        self._二维码路径 = 二维码路径
-        self._浏览器: 浏览器会话 | None = None
-        self._待等: asyncio.Task | None = None
+        self._service_url = service_url
+        self._timeout = timeout_seconds
+        self._refresh_seconds = refresh_seconds
+        self._qr_path = qr_path
+        self._browser: BrowserSession | None = None
+        self._pending: asyncio.Task | None = None
 
     async def 出码(self) -> str:
         """启动浏览器、打开授权页，返回第一张二维码的 base64。
@@ -109,53 +110,53 @@ class QQ扫码会话:
         `__aenter__` 自己失败时 `self._浏览器` 已经赋值，而它从没被关过——每个
         会话独占一个 Chromium 上下文，漏一个就漏一个。
         """
-        浏览器 = 浏览器会话(self._服务地址, QQ_USER_AGENT, self._二维码路径)
+        browser = BrowserSession(self._service_url, QQ_USER_AGENT, self._qr_path)
         try:
-            await 浏览器.__aenter__()
-            await 浏览器.打开(QQ_LOGIN_URL)
-            图片 = await 浏览器.取二维码()
+            await browser.__aenter__()
+            await browser.open(QQ_LOGIN_URL)
+            image = await browser.get_qr()
         except BaseException:
-            await 浏览器.__aexit__(None, None, None)
+            await browser.__aexit__(None, None, None)
             raise
 
-        self._浏览器 = 浏览器
-        return 图片
+        self._browser = browser
+        return image
 
     def 开始等待(
         self,
-        完成: Callable[[str], Any],
-        换码通知: Callable[[str], Any],
-        出错: Callable[[BaseException], Any] | None = None,
+        on_done: Callable[[str], Any],
+        on_refresh: Callable[[str], Any],
+        on_error: Callable[[BaseException], Any] | None = None,
     ) -> None:
         """后台等扫码。
 
         `换码通知` 收到新的 base64 二维码。因为码两分钟就过期，用户手上
         早先那张会失效，所以每次换码都要推一张新的给他。
         """
-        self._待等 = asyncio.create_task(self._等待(完成, 换码通知, 出错))
+        self._pending = asyncio.create_task(self._等待(on_done, on_refresh, on_error))
 
     async def _等待(
         self,
-        完成: Callable[[str], Any],
-        换码通知: Callable[[str], Any],
-        出错: Callable[[BaseException], Any] | None,
+        on_done: Callable[[str], Any],
+        on_refresh: Callable[[str], Any],
+        on_error: Callable[[BaseException], Any] | None,
     ) -> None:
         try:
-            code = await self._换码直到扫码(换码通知)
-            await 完成(code)
+            code = await self._换码直到扫码(on_refresh)
+            await on_done(code)
         except asyncio.CancelledError:
             raise
         except BaseException as exc:  # noqa: BLE001 - 任何失败都要能交出去
-            if 出错 is None:
+            if on_error is None:
                 raise
             try:
-                await 出错(exc)
+                await on_error(exc)
             except asyncio.CancelledError:
                 raise
-            except BaseException as 内层:  # noqa: BLE001
-                log_msg("error", f"处理 QQ 扫码失败时又出错：{type(内层).__name__}: {内层}")
+            except BaseException as inner:  # noqa: BLE001
+                log_msg("error", f"处理 QQ 扫码失败时又出错：{type(inner).__name__}: {inner}")
 
-    async def _换码直到扫码(self, 换码通知: Callable[[str], Any]) -> str:
+    async def _换码直到扫码(self, on_refresh: Callable[[str], Any]) -> str:
         """等扫码，二维码到期才换新的一张。
 
         这里踩过一个坑：原来循环体一进来就无条件 `换页重开` + `取二维码` +
@@ -166,42 +167,42 @@ class QQ扫码会话:
         所以要等第一张用满自己的寿命再去换：到期时间从进入本函数时起算，
         而不是从循环开始处。每换一次把到期时间往后推一个刷新间隔。
         """
-        assert self._浏览器 is not None, "还没出码"
-        截止 = time.monotonic() + self._超时
-        下次换 = time.monotonic() + self._刷新秒
-        while time.monotonic() < 截止:
-            if self._浏览器.已获授权码:
-                return self._浏览器.已获授权码
+        assert self._browser is not None, "还没出码"
+        deadline = time.monotonic() + self._timeout
+        next_refresh = time.monotonic() + self._refresh_seconds
+        while time.monotonic() < deadline:
+            if self._browser.auth_code:
+                return self._browser.auth_code
 
-            if time.monotonic() >= 下次换:
+            if time.monotonic() >= next_refresh:
                 try:
-                    await self._浏览器.换页重开(QQ_LOGIN_URL)
-                    图片 = await self._浏览器.取二维码()
+                    await self._browser.reopen_page(QQ_LOGIN_URL)
+                    image = await self._browser.get_qr()
                 except Exception:
                     # 单次取图失败不值得放弃整轮，等下一个周期再试。
-                    await asyncio.sleep(轮询间隔秒)
-                    下次换 = time.monotonic() + self._刷新秒
+                    await asyncio.sleep(POLL_INTERVAL_SECONDS)
+                    next_refresh = time.monotonic() + self._refresh_seconds
                     continue
 
-                if self._浏览器.已获授权码:
-                    return self._浏览器.已获授权码
+                if self._browser.auth_code:
+                    return self._browser.auth_code
 
-                await 换码通知(图片)
-                下次换 = time.monotonic() + self._刷新秒
+                await on_refresh(image)
+                next_refresh = time.monotonic() + self._refresh_seconds
 
-            await asyncio.sleep(轮询间隔秒)
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
-        raise TimeoutError(f"{self._超时} 秒内没有等到扫码完成")
+        raise TimeoutError(f"{self._timeout} 秒内没有等到扫码完成")
 
     async def close(self) -> None:
         """关掉浏览器与后台任务。可重复调用。"""
-        if self._待等 is not None:
-            self._待等.cancel()
+        if self._pending is not None:
+            self._pending.cancel()
             try:
-                await self._待等
+                await self._pending
             except BaseException:  # noqa: BLE001 - 取消与失败都在预期内
                 pass
-            self._待等 = None
-        if self._浏览器 is not None:
-            浏览器, self._浏览器 = self._浏览器, None
-            await 浏览器.__aexit__(None, None, None)
+            self._pending = None
+        if self._browser is not None:
+            browser, self._browser = self._browser, None
+            await browser.__aexit__(None, None, None)

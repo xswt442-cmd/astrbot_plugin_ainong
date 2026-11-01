@@ -23,13 +23,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-__all__ = ["浏览器会话", "playwright_可用"]
+__all__ = ["BrowserSession", "playwright_available", "wait_for_auth_code", "save_qr_image"]
 
-_回调路由 = "http://auth//tauth.qq.com/**"
-_导航超时毫秒 = 45000
+_CALLBACK_ROUTE = "http://auth//tauth.qq.com/**"
+_NAV_TIMEOUT_MS = 45000
 
 
-def playwright_可用() -> bool:
+def playwright_available() -> bool:
     """playwright 装了没。没装只有 QQ 扫码不可用，其余功能正常。"""
     try:
         import playwright.async_api  # noqa: F401
@@ -39,19 +39,19 @@ def playwright_可用() -> bool:
 
 
 @dataclass
-class 浏览器会话:
+class BrowserSession:
     """一个独占的浏览器上下文。退出时释放全部资源。"""
 
-    服务地址: str
-    手机UA: str
-    二维码路径: str = ""
+    service_url: str
+    mobile_ua: str
+    qr_path: str = ""
     _pw: Any = None
-    _上下文: Any = None
-    页面: Any = None
-    _授权码: str | None = field(default=None, init=False)
-    _找二维码: Any = None
+    _context: Any = None
+    page: Any = None
+    _auth_code: str | None = field(default=None, init=False)
+    _find_qr: Any = None
 
-    async def __aenter__(self) -> 浏览器会话:
+    async def __aenter__(self) -> BrowserSession:
         # 延迟到真正要用浏览器时才 import playwright。没装的环境下插件照常
         # 加载，微信那条路也不受影响。
         try:
@@ -65,79 +65,79 @@ class 浏览器会话:
 
         from .selectors import 找二维码图片元素
 
-        self._找二维码 = 找二维码图片元素
+        self._find_qr = 找二维码图片元素
         self._pw = await async_playwright().start()
-        浏览器 = await self._pw.chromium.connect(self.服务地址)
-        self._上下文 = await 浏览器.new_context(
-            user_agent=self.手机UA,
+        浏览器 = await self._pw.chromium.connect(self.service_url)
+        self._context = await 浏览器.new_context(
+            user_agent=self.mobile_ua,
             viewport={"width": 420, "height": 760},
             is_mobile=True,
         )
-        self._上下文.on("request", lambda r: self._记录(r.url))
+        self._context.on("request", lambda r: self._record(r.url))
 
         async def _截获(route: Any) -> None:
-            self._记录(route.request.url)
+            self._record(route.request.url)
             await route.abort()
 
-        await self._上下文.route(_回调路由, _截获)
-        await self._新页面()
+        await self._context.route(_CALLBACK_ROUTE, _截获)
+        await self._new_page()
         return self
 
-    async def _新页面(self) -> None:
+    async def _new_page(self) -> None:
         """开一个页面并挂上授权码捕获。
 
         每次换二维码都换新页面：授权页带自动刷新参数，旧页面上的元素随时
         会被替换掉，继续用它取图不可靠。
         """
-        self.页面 = await self._上下文.new_page()
+        self.page = await self._context.new_page()
 
-        cdp = await self._上下文.new_cdp_session(self.页面)
+        cdp = await self._context.new_cdp_session(self.page)
         await cdp.send("Page.enable")
         cdp.on(
             "Page.frameRequestedNavigation",
-            lambda e: self._记录(e.get("url", "")),
+            lambda e: self._record(e.get("url", "")),
         )
-        cdp.on("Page.windowOpen", lambda e: self._记录(e.get("url", "")))
-        self.页面.on("framenavigated", lambda f: self._记录(f.url))
+        cdp.on("Page.windowOpen", lambda e: self._record(e.get("url", "")))
+        self.page.on("framenavigated", lambda f: self._record(f.url))
 
-    async def 换页重开(self, url: str) -> None:
+    async def reopen_page(self, url: str) -> None:
         """丢掉旧页面，用新页面重新打开授权页。"""
-        旧页面 = self.页面
-        self._授权码 = None
-        await self._新页面()
-        if 旧页面 is not None:
-            await 旧页面.close()
-        响应 = await self.页面.goto(url, wait_until="domcontentloaded", timeout=_导航超时毫秒)
-        if 响应 is not None and not 响应.ok:
-            raise RuntimeError(f"授权页返回 HTTP {响应.status}")
+        old_page = self.page
+        self._auth_code = None
+        await self._new_page()
+        if old_page is not None:
+            await old_page.close()
+        response = await self.page.goto(url, wait_until="domcontentloaded", timeout=_NAV_TIMEOUT_MS)
+        if response is not None and not response.ok:
+            raise RuntimeError(f"授权页返回 HTTP {response.status}")
 
     async def __aexit__(self, *exc: object) -> None:
-        if self._上下文 is not None:
-            await self._上下文.close()
+        if self._context is not None:
+            await self._context.close()
         if self._pw is not None:
             await self._pw.stop()
 
-    def 重置授权码(self) -> None:
+    def reset_auth_code(self) -> None:
         """清掉上一轮可能带回来的授权码。"""
-        self._授权码 = None
+        self._auth_code = None
 
-    def _记录(self, url: str) -> None:
-        if self._授权码 or not url or "code=" not in url:
+    def _record(self, url: str) -> None:
+        if self._auth_code or not url or "code=" not in url:
             return
-        值 = parse_qs(urlparse(url).query).get("code", [None])[0]
-        if 值:
-            self._授权码 = 值
+        value = parse_qs(urlparse(url).query).get("code", [None])[0]
+        if value:
+            self._auth_code = value
 
-    async def 打开(self, url: str) -> None:
-        响应 = await self.页面.goto(url, wait_until="domcontentloaded", timeout=_导航超时毫秒)
-        if 响应 is not None and not 响应.ok:
-            raise RuntimeError(f"授权页返回 HTTP {响应.status}")
+    async def open(self, url: str) -> None:
+        response = await self.page.goto(url, wait_until="domcontentloaded", timeout=_NAV_TIMEOUT_MS)
+        if response is not None and not response.ok:
+            raise RuntimeError(f"授权页返回 HTTP {response.status}")
 
     @property
-    def 已获授权码(self) -> str | None:
-        return self._授权码
+    def auth_code(self) -> str | None:
+        return self._auth_code
 
-    async def 取二维码(self) -> str:
+    async def get_qr(self) -> str:
         """取当前授权页的二维码，同时存到约定路径。
 
         授权页带自动刷新参数，元素随时可能在截图前被替换掉。
@@ -145,43 +145,45 @@ class 浏览器会话:
         """
         import asyncio
 
-        if self._找二维码 is None:
+        if self._find_qr is None:
             raise RuntimeError("浏览器会话还没启动")
 
-        最后异常: Exception | None = None
+        last_error: Exception | None = None
         for _ in range(3):
             try:
-                元素 = await self._找二维码(self.页面)
-                if 元素 is None:
+                element = await self._find_qr(self.page)
+                if element is None:
                     raise RuntimeError("授权页已打开，但二维码没有加载出来")
-                数据 = await 元素.screenshot(type="png", timeout=5000)
+                data = await element.screenshot(type="png", timeout=5000)
             except Exception as exc:
-                最后异常 = exc
+                last_error = exc
                 await asyncio.sleep(1)
                 continue
 
-            if self.二维码路径:
-                with open(self.二维码路径, "wb") as f:
-                    f.write(数据)
-            return base64.b64encode(数据).decode("ascii")
+            if self.qr_path:
+                with open(self.qr_path, "wb") as f:
+                    f.write(data)
+            return base64.b64encode(data).decode("ascii")
 
-        raise RuntimeError(f"取二维码失败：{最后异常}")
+        raise RuntimeError(f"取二维码失败：{last_error}")
 
 
-async def 等待授权码(会话: 浏览器会话, 超时秒: int, 间隔秒: int) -> str:
+async def wait_for_auth_code(
+    session: BrowserSession, timeout_seconds: int, interval_seconds: int
+) -> str:
     import asyncio
     import time
 
-    截止 = time.monotonic() + 超时秒
-    while time.monotonic() < 截止:
-        if 会话.已获授权码:
-            return 会话.已获授权码
-        await asyncio.sleep(间隔秒)
-    raise TimeoutError(f"{超时秒} 秒内没有等到扫码完成")
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        if session.auth_code:
+            return session.auth_code
+        await asyncio.sleep(interval_seconds)
+    raise TimeoutError(f"{timeout_seconds} 秒内没有等到扫码完成")
 
 
-def 保存二维码(图片: str, 目录: str | None = None) -> str:
-    路径 = os.path.join(目录 or os.environ.get("TMP", "."), "ainong_qq_qr.png")
-    with open(路径, "wb") as f:
-        f.write(base64.b64decode(图片))
-    return 路径
+def save_qr_image(image: str, directory: str | None = None) -> str:
+    path = os.path.join(directory or os.environ.get("TMP", "."), "ainong_qq_qr.png")
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(image))
+    return path

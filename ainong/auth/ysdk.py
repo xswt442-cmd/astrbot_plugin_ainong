@@ -21,15 +21,15 @@ __all__ = [
 YSDK_SIGN_KEY = b"yyb@cloud_game:CQ8FA#"
 YSDK_URL = "https://ysdk.qq.com/cmd/QQCodeLogin?"
 
-_方法 = "POST"
-_路径 = "/cmd/QQCodeLogin"
-_内容类型 = "json"
-_服务名 = "ysdk"
+_METHOD = "POST"
+_PATH = "/cmd/QQCodeLogin"
+_CONTENT_TYPE = "json"
+_SERVICE_NAME = "ysdk"
 
 
 def build_sign_text(timestamp: str, body: str) -> str:
     """构造签名串。body 必须与实际发出的请求体逐字节相同。"""
-    return "\n".join([_方法, _路径, _内容类型, _服务名, timestamp, body])
+    return "\n".join([_METHOD, _PATH, _CONTENT_TYPE, _SERVICE_NAME, timestamp, body])
 
 
 def sign(sign_text: str) -> str:
@@ -41,8 +41,8 @@ def sign(sign_text: str) -> str:
 def build_auth_headers(body: str, timestamp: str) -> dict[str, str]:
     """构造请求头。"""
     return {
-        "Content-Type": _内容类型,
-        "Auth-Secret-ID": _服务名,
+        "Content-Type": _CONTENT_TYPE,
+        "Auth-Secret-ID": _SERVICE_NAME,
         "Auth-Secret-Digest": sign(build_sign_text(timestamp, body)),
         "Auth-Request-Time": timestamp,
     }

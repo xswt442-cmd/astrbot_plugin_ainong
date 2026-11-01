@@ -21,7 +21,7 @@ from astrbot.core.star.filter.custom_filter import CustomFilter
 
 # 全部在模块顶层导入。插件加载时就把整个包摸清：少文件、依赖缺失都在启动
 # 阶段报错，而不是等用户发了指令才在懒加载里抛模块不存在。
-from .ainong.auth.qq_login import QQ扫码会话, 换取平台凭据
+from .ainong.auth.qq_login import QQScanSession, exchange_platform_credentials
 from .ainong.auth.scan_session import 扫码会话
 from .ainong.camp.battles import fetch_battle_data
 from .ainong.camp.transport import CampClient
@@ -170,7 +170,7 @@ class Main(Star):
         self._凭据 = CredentialStore(self._数据目录())
         # 两种授权的会话都放这儿：微信的纯 HTTP，QQ 的要浏览器。用基线类型标注，
         # 两者都实现出码/开始等待/关闭。
-        self._扫码会话: dict[str, 扫码会话 | QQ扫码会话] = {}
+        self._扫码会话: dict[str, 扫码会话 | QQScanSession] = {}
         # 留着原始事件，扫码完成后用它回复。QQ 官方 bot 的主动消息要群授权、
         # 每条还消耗额度（日志里是「主动消息失败, 无权限」），而带 msg_id 的
         # 被动回复不需要。两者用时不同，所以事件和会话标识都留着。
@@ -190,8 +190,8 @@ class Main(Star):
         return int(self.config.get("browser_timeout_seconds", _默认扫码超时) or _默认扫码超时)
 
     async def terminate(self) -> None:
-        for 会话 in list(self._扫码会话.values()):
-            await 会话.close()
+        for session in list(self._扫码会话.values()):
+            await session.close()
         self._扫码会话.clear()
         self._事件.clear()
         self._会话标识.clear()
@@ -237,28 +237,28 @@ class Main(Star):
         self._会话标识[用户] = event.unified_msg_origin
 
         if 平台 == "QQ":
-            会话 = QQ扫码会话(self._侧车地址(), self._扫码超时())
+            session = QQScanSession(self._侧车地址(), self._扫码超时())
             try:
-                图片 = await 会话.出码()
+                image = await session.出码()
             except Exception as exc:
-                await 会话.close()
+                await session.close()
                 await self._清理会话(用户, None)
                 yield event.plain_result(f"QQ 扫码启动失败：{exc}")
                 return
 
-            self._扫码会话[用户] = 会话
+            self._扫码会话[用户] = session
             提示 = "用手机 QQ 扫码，以最后一张为准。"
         else:
-            会话 = 扫码会话(self._扫码超时())
+            session = 扫码会话(self._扫码超时())
             try:
-                图片 = await 会话.出码()
+                image = await session.出码()
             except Exception as exc:
-                await 会话.close()
+                await session.close()
                 await self._清理会话(用户, None)
                 yield event.plain_result(f"取二维码失败：{exc}")
                 return
 
-            self._扫码会话[用户] = 会话
+            self._扫码会话[用户] = session
             提示 = "用微信扫码。"
 
         # `_完成` 是本函数的局部函数，不是方法——写 `self._完成` 会 AttributeError
@@ -271,16 +271,16 @@ class Main(Star):
             async def _完成QQ(code: str) -> None:
                 # 换票必须 await：`换取平台凭据` 是协程函数，不 await 就把一个
                 # 从未被 await 的协程对象当凭据传下去。
-                await _完成(await 换取平台凭据(code))
+                await _完成(await exchange_platform_credentials(code))
 
-            会话.开始等待(_完成QQ, self._换码通知(用户), self._扫码失败(用户, 平台))
+            session.开始等待(_完成QQ, self._换码通知(用户), self._扫码失败(用户, 平台))
         else:
-            会话.开始等待(_完成, self._扫码失败(用户, 平台))
+            session.开始等待(_完成, self._扫码失败(用户, 平台))
 
         # 用链式接口而不是 event.chain_result([...])：后者要的是消息组件列表，
         # 塞裸字符串进去，发送前的日志环节会 AttributeError 崩掉整条流水线，
         # 用户那边只看到没反应。组件由这里的接口负责转换。
-        yield event.plain_result(提示).base64_image(图片)
+        yield event.plain_result(提示).base64_image(image)
 
     def _侧车地址(self) -> str:
         """浏览器侧车的地址。QQ 扫码要靠它，微信那条不需要。"""
@@ -301,8 +301,8 @@ class Main(Star):
     def _换码通知(self, 用户: str) -> Callable[[str], Any]:
         """二维码换了就再推一张。QQ 的码两分钟就过期，用户手上那张会废掉。"""
 
-        async def _通知(图片: str) -> None:
-            await self._通知图片(用户, 图片, "上一张过期了，用这张。")
+        async def _通知(image: str) -> None:
+            await self._通知图片(用户, image, "上一张过期了，用这张。")
 
         return _通知
 
@@ -319,7 +319,7 @@ class Main(Star):
             logger.warning(f"[ainong] 扫码等待失败：{type(exc).__name__}: {exc}")
             # 先通知再清理：_通知 依赖 _事件 与 _会话标识，清理会把它们丢掉。
             await self._通知(用户, f"{平台}扫码中断：{exc}")
-            await self._清理会话(用户, 会话=self._扫码会话.pop(用户, None))
+            await self._清理会话(用户, session=self._扫码会话.pop(用户, None))
 
         return _处理
 
@@ -330,8 +330,8 @@ class Main(Star):
         QQ 那条已经换好了平台凭据，走 `平台凭据`。营地按这两条路径用不同的
         客户端版本号，不能混——传错会被服务端拒。
         """
-        会话 = self._扫码会话.pop(用户, None)
-        if 会话 is None:
+        session = self._扫码会话.pop(用户, None)
+        if session is None:
             return
 
         try:
@@ -360,9 +360,9 @@ class Main(Star):
             logger.warning(f"[ainong] 绑定失败：{type(exc).__name__}: {exc}")
             await self._通知(用户, f"绑定失败：{exc}")
         finally:
-            await self._清理会话(用户, 会话)
+            await self._清理会话(用户, session)
 
-    async def _清理会话(self, 用户: str, 会话: 扫码会话 | QQ扫码会话 | None) -> None:
+    async def _清理会话(self, 用户: str, session: 扫码会话 | QQScanSession | None) -> None:
         """关掉会话、丢掉事件与会话标识。
 
         三样都要丢。事件持有平台侧的上下文，留着既可能让通知发到上一轮的
@@ -370,8 +370,8 @@ class Main(Star):
         """
         self._事件.pop(用户, None)
         self._会话标识.pop(用户, None)
-        if 会话 is not None:
-            await 会话.close()
+        if session is not None:
+            await session.close()
 
     async def _通知(self, 用户: str, text: str) -> None:
         """扫码完成后告诉用户结果。
@@ -391,9 +391,9 @@ class Main(Star):
 
         await self._发消息(用户, MessageChain(chain=[Plain(text)]))
 
-    async def _通知图片(self, 用户: str, 图片: str, text: str) -> None:
+    async def _通知图片(self, 用户: str, image: str, text: str) -> None:
         """推一张新二维码。QQ 的码两分钟就过期，换码必须真的发出去。"""
-        outcome = MessageEventResult().message(text).base64_image(图片)
+        outcome = MessageEventResult().message(text).base64_image(image)
         await self._发消息(用户, outcome)
 
     async def _发消息(self, 用户: str, 消息: Any) -> None:

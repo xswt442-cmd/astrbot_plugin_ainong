@@ -7,9 +7,9 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["找二维码图片元素"]
+__all__ = ["find_qr_element"]
 
-选择器候选 = (
+SELECTOR_CANDIDATES = (
     "#qrlogin_img",
     ".qrlogin_img",
     'img[src*="ptqrshow"]',
@@ -18,30 +18,30 @@ __all__ = ["找二维码图片元素"]
     ".qrlogin canvas",
 )
 
-_最小边长 = 40
-_单次等待毫秒 = 400
-_总等待秒 = 40
+_MIN_SIDE = 40
+_PER_WAIT_MS = 400
+_TOTAL_WAIT_SECONDS = 40
 
 
-async def 找二维码图片元素(页面: Any):
+async def find_qr_element(page: Any):
     """在所有框架中查找二维码元素，找不到返回 None。"""
     import asyncio
     import time
 
-    截止 = time.monotonic() + _总等待秒
-    while time.monotonic() < 截止:
-        for 框架 in 页面.frames:
-            for 选择器 in 选择器候选:
-                定位 = 框架.locator(选择器).first
+    deadline = time.monotonic() + _TOTAL_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        for frame in page.frames:
+            for selector in SELECTOR_CANDIDATES:
+                locator = frame.locator(selector).first
                 try:
-                    盒 = await 定位.bounding_box(timeout=_单次等待毫秒)
+                    box = await locator.bounding_box(timeout=_PER_WAIT_MS)
                     if (
-                        盒
-                        and 盒["width"] > _最小边长
-                        and 盒["height"] > _最小边长
-                        and await 定位.is_visible()
+                        box
+                        and box["width"] > _MIN_SIDE
+                        and box["height"] > _MIN_SIDE
+                        and await locator.is_visible()
                     ):
-                        return 定位
+                        return locator
                 except Exception:
                     # 不同页面版本可能不含当前选择器，继续试下一个。
                     continue

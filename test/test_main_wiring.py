@@ -120,7 +120,7 @@ def test_QQ_回调要_await_换票():
     """
     片段 = _方法源码("Main", "_绑定")
     assert "self._完成" not in 片段, "`_完成` 是局部函数，写 self._完成 会 AttributeError"
-    assert "await 换取平台凭据(" in 片段, "换票必须 await，否则传下去的是协程对象"
+    assert "await exchange_platform_credentials(" in 片段, "换票必须 await，否则传下去的是协程对象"
 
 
 def test_有状态指令():
