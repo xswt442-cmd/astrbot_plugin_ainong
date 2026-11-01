@@ -28,7 +28,7 @@ from .ainong.camp.transport import 营地传输
 from .ainong.pk import 找对手
 from .ainong.prompts import PK提示, 开一局提示, 锐评提示
 from .ainong.stats import 占优项数, 对比文本, 对比要点, 抽对局结果
-from .ainong.storage import 净化昵称, 凭据仓库
+from .ainong.storage import CredentialStore, clean_nickname
 from .ainong.兜底 import 以组名开头, 取落空参数, 是否空指令, 是否落空, 落空提示
 
 # 指令组名。改这里要同时改 `_帮助文本` 的开头与 `ainong/兜底.py` 的取参函数。
@@ -161,7 +161,7 @@ class Main(Star):
         """
         super().__init__(context)
         self.config = config
-        self._凭据 = 凭据仓库(self._数据目录())
+        self._凭据 = CredentialStore(self._数据目录())
         # 两种授权的会话都放这儿：微信的纯 HTTP，QQ 的要浏览器。用基线类型标注，
         # 两者都实现出码/开始等待/关闭。
         self._扫码会话: dict[str, 扫码会话 | QQ扫码会话] = {}
@@ -216,7 +216,7 @@ class Main(Star):
             yield event.plain_result("拿不到你的用户标识，无法绑定。")
             return
 
-        已有 = self._凭据.读取(用户)
+        已有 = self._凭据.read(用户)
         if 已有:
             yield event.plain_result(f"已经绑定了营地账号 {已有['营地ID']}，换号先发 /爱农 解绑。")
             return
@@ -288,7 +288,7 @@ class Main(Star):
         if 事件 is None:
             return ""
         try:
-            return 净化昵称(事件.get_sender_name() or "")
+            return clean_nickname(事件.get_sender_name() or "")
         except Exception:
             return ""
 
@@ -341,7 +341,7 @@ class Main(Star):
             # 顺手记下平台显示名。PK 时要念出双方的名字，而对手的显示名只能
             # 在对方绑定时留下——事件在 PK 那一刻是拿不到的。
             昵称 = self._昵称(用户)
-            self._凭据.写入(用户, {**账号, "昵称": 昵称})
+            self._凭据.write(用户, {**账号, "昵称": 昵称})
             logger.info(f"[ainong] 用户绑定营地账号 {账号['营地ID']}")
             # 顺便把 PK 名字报出来：平台给的是 QQ 昵称而不是群昵称，不提示的话
             # 没人知道该去改。
@@ -414,7 +414,7 @@ class Main(Star):
         用户 = event.get_sender_id()
         await self._清理会话(用户, self._扫码会话.pop(用户, None))
 
-        记录 = self._凭据.删除(用户)
+        记录 = self._凭据.delete(用户)
         if not 记录:
             yield event.plain_result("还没绑定。")
             return
@@ -424,16 +424,16 @@ class Main(Star):
     async def 状态(self, event: AstrMessageEvent):
         """看当前绑定与扫码会话的情况。排查用。"""
         用户 = event.get_sender_id()
-        记录 = self._凭据.读取(用户)
+        记录 = self._凭据.read(用户)
 
         行 = [f"你的标识：{用户 or '（拿不到）'}"]
         if 记录:
             昵称 = str(记录.get("昵称") or "").strip()
-            当前角色 = 记录.get("角色ID") or "未选，发 /爱农 角色 选"
+            current_role = 记录.get("角色ID") or "未选，发 /爱农 角色 选"
             行.append(
                 f"已绑定营地账号 {记录['营地ID']}"
                 + (f"（{昵称}）" if 昵称 else "")
-                + f"，当前角色 {当前角色}"
+                + f"，当前角色 {current_role}"
             )
         else:
             行.append("还没绑定，先发 /爱农 绑定微信 或 绑定QQ。")
@@ -451,15 +451,15 @@ class Main(Star):
         昵称而不是群昵称，实测有人是「……」。所以留一个自己设的出口。
         """
         用户 = event.get_sender_id()
-        记录 = self._凭据.读取(用户)
+        记录 = self._凭据.read(用户)
         if not 记录:
             yield event.plain_result("还没绑定，先发 /爱农 绑定微信 或 绑定QQ。")
             return
 
-        新名 = 净化昵称(名字)
+        新名 = clean_nickname(名字)
         if not 新名:
             yield event.plain_result(
-                f"当前 PK 名字：「{净化昵称(记录.get('昵称') or '') or '（没设）'}」。"
+                f"当前 PK 名字：「{clean_nickname(记录.get('昵称') or '') or '（没设）'}」。"
             )
             return
         if len(新名) > _昵称上限:
@@ -467,7 +467,7 @@ class Main(Star):
             return
 
         记录["昵称"] = 新名
-        self._凭据.写入(用户, 记录)
+        self._凭据.write(用户, 记录)
         yield event.plain_result(f"PK 名字改成「{新名}」。")
 
     # ---------------------------------------------------------------- 查询
@@ -476,7 +476,7 @@ class Main(Star):
     async def 角色(self, event: AstrMessageEvent, 角色ID: GreedyStr):
         """列出该营地账号下的游戏角色。不带参数时只列出，带角色ID则切换到它。"""
         用户 = event.get_sender_id()
-        记录 = self._凭据.读取(用户)
+        记录 = self._凭据.read(用户)
         if not 记录:
             yield event.plain_result("还没绑定，先发 /爱农 绑定微信 或 绑定QQ。")
             return
@@ -496,7 +496,7 @@ class Main(Star):
             return
 
         if not 参数:
-            当前 = self._凭据.当前角色(用户)
+            当前 = self._凭据.current_role(用户)
             行 = [
                 f"{'（当前）' if 角色['角色ID'] == 当前 else ''}{角色['名称']}"
                 f"｜{角色['区服描述']}｜{角色['角色ID']}"
@@ -513,7 +513,7 @@ class Main(Star):
             yield event.plain_result(f"没有这个角色。可选：{可用}")
             return
 
-        self._凭据.选角色(用户, 匹配["角色ID"])
+        self._凭据.select_role(用户, 匹配["角色ID"])
         yield event.plain_result(f"已切到{匹配['名称']}（{匹配['区服描述']}）。")
 
     @爱农.command("战绩")
@@ -569,7 +569,7 @@ class Main(Star):
         它每次都会写「超神带飞」，一个 45% 胜率的号不该这样。
         """
         用户 = event.get_sender_id()
-        记录 = self._凭据.读取(用户)
+        记录 = self._凭据.read(用户)
         if 记录 is None:
             yield event.plain_result("还没绑定，先发 /爱农 绑定微信 或 绑定QQ。")
             return
@@ -612,7 +612,7 @@ class Main(Star):
         记录也没存过标识。
         """
         自己 = event.get_sender_id()
-        自己记录 = self._凭据.读取(自己)
+        自己记录 = self._凭据.read(自己)
         if 自己记录 is None:
             yield event.plain_result("还没绑定，先发 /爱农 绑定微信 或 绑定QQ。")
             return
@@ -624,11 +624,11 @@ class Main(Star):
             自己=自己,
             机器人=self._机器人标识(event),
         )
-        对手记录 = self._凭据.读取(对手) if 对手 else None
+        对手记录 = self._凭据.read(对手) if 对手 else None
 
         # 捡到的标识没绑定过，多半用户其实写的是昵称。按名字再找一遍。
         if 对手记录 is None and 参数:
-            匹配 = self._凭据.按昵称找(参数)
+            匹配 = self._凭据.find_by_nickname(参数)
             if len(匹配) > 1:
                 候选 = "\n".join(f"· {记录.get('昵称') or '（没设名字）'}" for 记录 in 匹配)
                 yield event.plain_result(f"有 {len(匹配)} 个人叫「{参数}」，写完整一点：\n{候选}")
@@ -637,7 +637,7 @@ class Main(Star):
                 对手记录 = 匹配[0]
                 对手 = str(匹配[0].get("用户") or "") or 对手
 
-        自己记录 = self._凭据.读取(自己)
+        自己记录 = self._凭据.read(自己)
         if 对手记录 is not None and self._同一个账号(自己记录, 对手记录):
             yield event.plain_result("跟你是同一个营地账号，比不了。")
             return
@@ -708,7 +708,7 @@ class Main(Star):
     @staticmethod
     def _显示名(候选: str, 兜底: str) -> str:
         # 老记录可能是净化之前存的，念之前再洗一次。
-        return 净化昵称(候选) or 兜底
+        return clean_nickname(候选) or 兜底
 
     @staticmethod
     def _机器人标识(event: AstrMessageEvent) -> str:
@@ -720,7 +720,7 @@ class Main(Star):
 
     async def _读战绩(self, 用户: str) -> tuple[str, dict[str, Any] | None]:
         """读一个用户的战绩，返回 (给用户看的文本, 统计字典)。"""
-        记录 = self._凭据.读取(用户)
+        记录 = self._凭据.read(用户)
         if not 记录:
             return "还没绑定，先发 /爱农 绑定微信 或 绑定QQ。", None
         return await self._读战绩与统计(记录, 标签=用户)

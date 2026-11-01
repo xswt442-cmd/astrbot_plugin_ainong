@@ -18,105 +18,109 @@ from typing import Any
 
 # 昵称会拼进 PK 提示词。带换行就等于在提示词里凭空多出一行指令；零宽字符
 # 还能让两个名字看起来一模一样。存之前就洗掉，读出来用之前再洗一次。
-_控制字符 = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202f\u2060\ufeff]")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202f\u2060\ufeff]")
 
 
-def 净化昵称(名: str) -> str:
+def clean_nickname(name: str) -> str:
     """去掉控制字符与零宽字符，再压掉首尾空白。"""
-    return _控制字符.sub("", str(名 or "")).strip()
+    return _CONTROL_CHARS.sub("", str(name or "")).strip()
 
 
-__all__ = ["凭据仓库", "净化昵称"]
+__all__ = ["CredentialStore", "clean_nickname"]
 
-_凭据字段 = ("营地ID", "令牌", "对称密钥")
-_文件名后缀 = ".json"
+_REQUIRED_FIELDS = ("营地ID", "令牌", "对称密钥")
+_FILE_SUFFIX = ".json"
 
 
-class 凭据仓库:
-    def __init__(self, 目录: Path) -> None:
-        self.目录 = 目录
+class CredentialStore:
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
 
-    def 路径(self, 用户: str) -> Path:
+    def path_for(self, user_id: str) -> Path:
         """用户标识不直接当文件名——QQ 号可能带@和斜杠。取摘要即可。"""
-        摘要 = hashlib.sha256(用户.encode("utf-8")).hexdigest()[:32]
-        return self.目录 / f"{摘要}{_文件名后缀}"
+        digest = hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:32]
+        return self.data_dir / f"{digest}{_FILE_SUFFIX}"
 
-    def 读取(self, 用户: str) -> dict[str, Any] | None:
-        路径 = self.路径(用户)
+    def read(self, user_id: str) -> dict[str, Any] | None:
+        path = self.path_for(user_id)
         try:
-            载荷 = json.loads(路径.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
 
-        if not isinstance(载荷, dict):
+        if not isinstance(payload, dict):
             return None
-        if not all(载荷.get(字段) for 字段 in _凭据字段):
+        if not all(payload.get(field) for field in _REQUIRED_FIELDS):
             return None
-        return 载荷
+        return payload
 
-    def 写入(self, 用户: str, 账号: dict[str, Any]) -> None:
-        self.目录.mkdir(parents=True, exist_ok=True)
-        路径 = self.路径(用户)
+    def write(self, user_id: str, account: dict[str, Any]) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        path = self.path_for(user_id)
         # 顺手把用户标识与昵称一起存下来。文件名是标识的哈希，反推不回去，
         # 而 PK 要按昵称找人、再拿标识去查战绩，两样都得在文件里。
-        载荷 = {**账号, "用户": 用户}
-        if "昵称" in 载荷:
-            载荷["昵称"] = 净化昵称(载荷["昵称"])
-        路径.write_text(json.dumps(载荷, ensure_ascii=False), encoding="utf-8")
+        payload = {**account, "用户": user_id}
+        if "昵称" in payload:
+            payload["昵称"] = clean_nickname(payload["昵称"])
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         if os.name == "posix":
-            路径.chmod(0o600)
+            path.chmod(0o600)
 
-    def 全部(self) -> list[dict[str, Any]]:
+    def iter_all(self) -> list[dict[str, Any]]:
         """所有已绑定的记录。损坏或字段不全的文件直接跳过。"""
         try:
-            文件们 = sorted(self.目录.glob(f"*{_文件名后缀}"))
+            files = sorted(self.data_dir.glob(f"*{_FILE_SUFFIX}"))
         except OSError:
             return []
 
-        结果 = []
-        for 路径 in 文件们:
+        records = []
+        for path in files:
             try:
-                载荷 = json.loads(路径.read_text(encoding="utf-8"))
+                payload = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            if isinstance(载荷, dict) and all(载荷.get(字段) for 字段 in _凭据字段):
-                结果.append(载荷)
-        return 结果
+            if isinstance(payload, dict) and all(payload.get(field) for field in _REQUIRED_FIELDS):
+                records.append(payload)
+        return records
 
-    def 按昵称找(self, 昵称: str) -> list[dict[str, Any]]:
+    def find_by_nickname(self, nickname: str) -> list[dict[str, Any]]:
         """按平台显示名找人。完全命中优先，其次是不区分大小写的子串。
 
         走这条路是因为 QQ 官方平台拿不到被 @ 的人的标识：适配器只把「@机器人」
         转成组件，@别人在事件里连痕迹都没有（实测组件与正文都为空）。所以群里
         PK 只能靠名字点人。
         """
-        目标 = (昵称 or "").strip().lower()
-        if not 目标:
+        target = (nickname or "").strip().lower()
+        if not target:
             return []
-        记录们 = self.全部()
-        精确 = [记录 for 记录 in 记录们 if str(记录.get("昵称", "")).strip().lower() == 目标]
-        if 精确:
-            return 精确
-        return [记录 for 记录 in 记录们 if 目标 in str(记录.get("昵称", "")).strip().lower()]
+        records = self.iter_all()
+        exact = [
+            record for record in records if str(record.get("昵称", "")).strip().lower() == target
+        ]
+        if exact:
+            return exact
+        return [
+            record for record in records if target in str(record.get("昵称", "")).strip().lower()
+        ]
 
-    def 删除(self, 用户: str) -> dict[str, Any] | None:
-        记录 = self.读取(用户)
-        if 记录 is None:
+    def delete(self, user_id: str) -> dict[str, Any] | None:
+        record = self.read(user_id)
+        if record is None:
             return None
         try:
-            self.路径(用户).unlink()
+            self.path_for(user_id).unlink()
         except OSError:
             return None
-        return 记录
+        return record
 
-    def 当前角色(self, 用户: str) -> str:
-        记录 = self.读取(用户)
-        return str(记录.get("角色ID", "")) if 记录 else ""
+    def current_role(self, user_id: str) -> str:
+        record = self.read(user_id)
+        return str(record.get("角色ID", "")) if record else ""
 
-    def 选角色(self, 用户: str, 角色ID: str) -> bool:
-        记录 = self.读取(用户)
-        if 记录 is None:
+    def select_role(self, user_id: str, role_id: str) -> bool:
+        record = self.read(user_id)
+        if record is None:
             return False
-        记录["角色ID"] = 角色ID
-        self.写入(用户, 记录)
+        record["角色ID"] = role_id
+        self.write(user_id, record)
         return True
