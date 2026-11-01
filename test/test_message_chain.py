@@ -14,38 +14,40 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-入口 = Path(__file__).resolve().parent.parent / "main.py"
-源码 = 入口.read_text(encoding="utf-8")
-树 = ast.parse(源码)
+entry = Path(__file__).resolve().parent.parent / "main.py"
+source = entry.read_text(encoding="utf-8")
+tree = ast.parse(source)
 
-_链式接口 = {"message", "base64_image", "chain", "text", "image", "url_image"}
+_chainable_api = {"message", "base64_image", "chain", "text", "image", "url_image"}
 
 
-def _调用链(节点: ast.AST) -> list[ast.Call]:
+def _call_chain(node: ast.AST) -> list[ast.Call]:
     """按源码顺序收集函数调用，`await` 和嵌套都要。"""
-    return [n for n in ast.walk(树) if isinstance(n, ast.Call)]
+    return [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
 
 
-def test_没有链式调用报错():
+def test_missing_chain_call_raises():
     """确认这个测试文件自己没写错，否则它静默通过、什么也拦不住。"""
-    assert 源码, "main.py 读出来是空的"
+    assert source, "main.py 读出来是空的"
 
 
-def test_不用_chain_result_手搭列表():
+def test_use_chain_api_not_manual_list():
     """`chain_result([...])` 是这次出错的写法。链式接口更安全，不该再出现。"""
-    违规 = []
-    for 调用 in _调用链(树):
-        函数 = 调用.func
-        if not (isinstance(函数, ast.Attribute) and 函数.attr == "chain_result"):
+    violation = []
+    for call in _call_chain(tree):
+        func = call.func
+        if not (isinstance(func, ast.Attribute) and func.attr == "chain_result"):
             continue
-        if 调用.args and isinstance(调用.args[0], (ast.List, ast.Tuple)):
-            违规.append(调用.lineno)
-    assert not 违规, f"这些行手搭了消息链，改用链式接口：{违规}"
+        if call.args and isinstance(call.args[0], (ast.List, ast.Tuple)):
+            violation.append(call.lineno)
+    assert not violation, f"这些行手搭了消息链，改用链式接口：{violation}"
 
 
-def test_图片走_base64_image():
+def test_image_uses_base64_image():
     """二维码是 base64，必须走 base64_image，它会包成 Image 组件。"""
-    链式 = {函数.attr for 调用 in _调用链(树) if isinstance((函数 := 调用.func), ast.Attribute)}
-    assert "base64_image" in 链式, "绑定指令要发二维码，应使用 base64_image"
+    chain = {
+        func.attr for call in _call_chain(tree) if isinstance((func := call.func), ast.Attribute)
+    }
+    assert "base64_image" in chain, "绑定指令要发二维码，应使用 base64_image"
     # 确认没人在链外自己 new 组件再塞进去
-    assert "fromBase64" not in 源码, "直接用 fromBase64 容易漏掉文本组件的转换"
+    assert "fromBase64" not in source, "直接用 fromBase64 容易漏掉文本组件的转换"

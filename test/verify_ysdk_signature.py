@@ -21,36 +21,36 @@ BODY = json.dumps(
 )
 
 
-async def 发送(session: aiohttp.ClientSession, headers: dict[str, str]) -> tuple[int, str]:
+async def send(session: aiohttp.ClientSession, headers: dict[str, str]) -> tuple[int, str]:
     async with session.post(YSDK_URL, headers=headers, data=BODY.encode("utf-8")) as resp:
         return resp.status, await resp.text()
 
 
 async def main() -> int:
     timestamp = str(int(time.time()))
-    正确头 = build_auth_headers(BODY, timestamp)
+    ok_headers = build_auth_headers(BODY, timestamp)
 
-    错误头 = dict(正确头)
-    错误头["Auth-Secret-Digest"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    bad_headers = dict(ok_headers)
+    bad_headers["Auth-Secret-Digest"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
     # 时间戳改成别的值，签名随之为另一串，也应被拒
-    错时间头 = dict(正确头)
-    错时间头["Auth-Request-Time"] = str(int(time.time()) - 3600)
+    bad_time_headers = dict(ok_headers)
+    bad_time_headers["Auth-Request-Time"] = str(int(time.time()) - 3600)
 
     async with aiohttp.ClientSession() as session:
-        正确状态, 正确响应 = await 发送(session, 正确头)
-        错误状态, 错误响应 = await 发送(session, 错误头)
-        错时间状态, 错时间响应 = await 发送(session, 错时间头)
+        ok_status, ok_response = await send(session, ok_headers)
+        bad_status, bad_response = await send(session, bad_headers)
+        bad_time_status, bad_time_response = await send(session, bad_time_headers)
 
-    print(f"签名正确      HTTP {正确状态}  {正确响应[:200]}")
-    print(f"摘要篡改      HTTP {错误状态}  {错误响应[:200]}")
-    print(f"时间戳错配    HTTP {错时间状态}  {错时间响应[:200]}")
+    print(f"签名正确      HTTP {ok_status}  {ok_response[:200]}")
+    print(f"摘要篡改      HTTP {bad_status}  {bad_response[:200]}")
+    print(f"时间戳错配    HTTP {bad_time_status}  {bad_time_response[:200]}")
 
-    三者互不相同 = len({正确响应, 错误响应, 错时间响应}) == 3
-    if 三者互不相同:
+    all_three_differ = len({ok_response, bad_response, bad_time_response}) == 3
+    if all_three_differ:
         print("\n结论：三种情况的响应各不相同，服务端确实在验签。签名构造正确。")
         return 0
-    if 正确响应 != 错误响应:
+    if ok_response != bad_response:
         print("\n结论：签名正确与摘要篡改的响应不同，服务端在验签。")
         return 0
     print("\n结论：响应相同，无法证明服务端验签通过。这个验证没有得出结论。")

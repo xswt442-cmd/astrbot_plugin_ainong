@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from ainong.camp.encode_res import extract_symmetric_key
 
 
-def _明文形态(user_key: str = "the-user-key") -> str:
+def _plain_shape(user_key: str = "the-user-key") -> str:
     return base64.b64encode(json.dumps({"userKey": user_key}).encode("utf-8")).decode("ascii")
 
 
@@ -27,64 +27,66 @@ def _明文形态(user_key: str = "the-user-key") -> str:
 # 而 pow(m, d, n) 内部先取模，逆运算拿回来的是 m mod n——高位被截掉，剥块
 # 从错的位置开始，报「还原出的内容不是 JSON」。概率约千分之一，本地跑十几次
 # 碰不到，CI 上稳定复现。固定密钥让测试可重复。
-_测试私钥 = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+_test_private_key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
 
 
-def _密文形态(user_key: str = "the-user-key", key=None) -> tuple[str, rsa.RSAPrivateKey]:
+def _cipher_shape(user_key: str = "the-user-key", key=None) -> tuple[str, rsa.RSAPrivateKey]:
     """造一份与营地同构的密文。
 
     营地服务端持有私钥，对填充后的明文做一次幂运算（用私钥指数 d）；
     客户端拿公钥指数 e 做逆运算还原。
     """
-    私钥 = key or _测试私钥
+    private_key = key or _test_private_key
     plaintext = json.dumps({"userKey": user_key}).encode("utf-8")
-    私钥数 = 私钥.private_numbers()
-    块长 = 私钥.key_size // 8
-    填充 = b"\xff" * (块长 - len(plaintext) - 3)
-    块 = b"\x00\x01" + 填充 + b"\x00" + plaintext
+    private_key_nums = private_key.private_numbers()
+    block_len = private_key.key_size // 8
+    padding = b"\xff" * (block_len - len(plaintext) - 3)
+    block = b"\x00\x01" + padding + b"\x00" + plaintext
 
-    numbers = int.from_bytes(块, "big")
-    if numbers >= 私钥数.public_numbers.n:
+    numbers = int.from_bytes(block, "big")
+    if numbers >= private_key_nums.public_numbers.n:
         raise ValueError("填充块不小于模数，构造出的密文无法还原")
-    密文 = pow(numbers, 私钥数.d, 私钥数.public_numbers.n)
-    return base64.b64encode(密文.to_bytes(块长, "big")).decode("ascii"), 私钥
+    ciphertext = pow(numbers, private_key_nums.d, private_key_nums.public_numbers.n)
+    return base64.b64encode(ciphertext.to_bytes(block_len, "big")).decode("ascii"), private_key
 
 
-class Test明文形态:
-    def test_解出userKey(self):
-        assert extract_symmetric_key(_明文形态("abc123")) == "abc123"
+class TestPlainShape:
+    def test_extracts_user_key(self):
+        assert extract_symmetric_key(_plain_shape("abc123")) == "abc123"
 
-    def test_额外字段不影响(self):
-        原样 = json.dumps({"userKey": "k", "其他": 1, "ts": 123})
-        编码 = base64.b64encode(原样.encode()).decode()
-        assert extract_symmetric_key(编码) == "k"
-
-
-class Test密文形态:
-    def test_解出userKey(self, monkeypatch):
-        密文, 私钥 = _密文形态("from-rsa")
-        monkeypatch.setattr("ainong.camp.encode_res.load_public_key", lambda: 私钥.public_key())
-        assert extract_symmetric_key(密文) == "from-rsa"
-
-    def test_密文形态长度正确(self):
-        密文, _ = _密文形态()
-        assert len(密文) == 172
+    def test_extra_fields_ignored(self):
+        raw = json.dumps({"userKey": "k", "其他": 1, "ts": 123})
+        encoded = base64.b64encode(raw.encode()).decode()
+        assert extract_symmetric_key(encoded) == "k"
 
 
-class Test拒绝非法输入:
-    def test_空串报错(self):
+class TestCipherShape:
+    def test_extracts_user_key(self, monkeypatch):
+        ciphertext, private_key = _cipher_shape("from-rsa")
+        monkeypatch.setattr(
+            "ainong.camp.encode_res.load_public_key", lambda: private_key.public_key()
+        )
+        assert extract_symmetric_key(ciphertext) == "from-rsa"
+
+    def test_cipher_shape_length_correct(self):
+        ciphertext, _ = _cipher_shape()
+        assert len(ciphertext) == 172
+
+
+class TestRejectsInvalidInput:
+    def test_empty_string_raises(self):
         with pytest.raises(ValueError):
             extract_symmetric_key("")
 
-    def test_缺userKey报错(self):
-        无密钥 = base64.b64encode(json.dumps({"别的": 1}).encode()).decode()
+    def test_missing_user_key_raises(self):
+        no_key = base64.b64encode(json.dumps({"别的": 1}).encode()).decode()
         with pytest.raises(ValueError):
-            extract_symmetric_key(无密钥)
+            extract_symmetric_key(no_key)
 
-    def test_不是base64报错(self):
+    def test_non_base64_raises(self):
         with pytest.raises(ValueError):
             extract_symmetric_key("这不是 base64 !!!")
 
-    def test_长度不对的base64报错(self):
+    def test_wrong_length_base64_raises(self):
         with pytest.raises(ValueError):
             extract_symmetric_key(base64.b64encode(b"\x00\x01\x02").decode())

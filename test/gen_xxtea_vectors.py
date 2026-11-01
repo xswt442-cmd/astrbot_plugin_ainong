@@ -36,25 +36,25 @@ CASES = [
 
 
 def main() -> None:
-    向量 = []
-    for 名称, 明文, 密钥 in CASES:
-        向量.append(
+    vectors = []
+    for name, plaintext, key in CASES:
+        vectors.append(
             {
-                "名称": 名称,
-                "明文": 明文.hex(),
-                "密钥": 密钥.hex(),
-                "密文": ref.encrypt(明文, 密钥).hex(),
-                "解密结果": ref.decrypt(ref.encrypt(明文, 密钥), 密钥).hex(),
+                "名称": name,
+                "明文": plaintext.hex(),
+                "密钥": key.hex(),
+                "密文": ref.encrypt(plaintext, key).hex(),
+                "解密结果": ref.decrypt(ref.encrypt(plaintext, key), key).hex(),
             }
         )
 
-    目标 = Path(__file__).parent / "fixtures" / "xxtea_vectors.json"
-    目标.parent.mkdir(parents=True, exist_ok=True)
-    目标.write_text(json.dumps(向量, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"已写入 {len(向量)} 个向量到 {目标}")
+    target = Path(__file__).parent / "fixtures" / "xxtea_vectors.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(vectors, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"已写入 {len(vectors)} 个向量到 {target}")
 
     # 自检：每个向量的解密结果必须等于明文
-    for v in 向量:
+    for v in vectors:
         assert v["解密结果"] == v["明文"], f"参考实现自身往返失败：{v['名称']}"
     print("参考实现往返自检通过")
 

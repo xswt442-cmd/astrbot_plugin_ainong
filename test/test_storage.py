@@ -13,7 +13,7 @@ import pytest
 
 from ainong.storage import CredentialStore, clean_nickname
 
-_营地 = {
+_CAMP = {
     "营地ID": "1234567890",
     "令牌": "t" * 104,
     "对称密钥": "k" * 16,
@@ -21,188 +21,188 @@ _营地 = {
 
 
 @pytest.fixture
-def 仓库(tmp_path: Path) -> CredentialStore:
+def store(tmp_path: Path) -> CredentialStore:
     return CredentialStore(tmp_path)
 
 
-class Test存储:
-    def test_存后可读回(self, 仓库):
-        仓库.write("用户A", _营地)
-        assert 仓库.read("用户A")["营地ID"] == "1234567890"
+class TestStorage:
+    def test_read_back_after_write(self, store):
+        store.write("用户A", _CAMP)
+        assert store.read("用户A")["营地ID"] == "1234567890"
 
-    def test_未绑定时读到None(self, 仓库):
-        assert 仓库.read("用户B") is None
+    def test_unbound_reads_none(self, store):
+        assert store.read("用户B") is None
 
-    def test_文件按用户分开(self, 仓库):
-        仓库.write("用户A", _营地)
-        仓库.write("用户B", {**_营地, "营地ID": "999"})
-        assert 仓库.read("用户A")["营地ID"] == "1234567890"
-        assert 仓库.read("用户B")["营地ID"] == "999"
+    def test_files_split_by_user(self, store):
+        store.write("用户A", _CAMP)
+        store.write("用户B", {**_CAMP, "营地ID": "999"})
+        assert store.read("用户A")["营地ID"] == "1234567890"
+        assert store.read("用户B")["营地ID"] == "999"
 
-    def test_写入会建目录(self, tmp_path: Path):
-        目标 = tmp_path / "深层" / "目录"
-        仓库 = CredentialStore(目标)
-        仓库.write("用户A", _营地)
-        assert 仓库.read("用户A") is not None
+    def test_write_creates_dir(self, tmp_path: Path):
+        target = tmp_path / "深层" / "目录"
+        store = CredentialStore(target)
+        store.write("用户A", _CAMP)
+        assert store.read("用户A") is not None
 
-    def test_覆盖同一用户的旧绑定(self, 仓库):
-        仓库.write("用户A", _营地)
-        仓库.write("用户A", {**_营地, "营地ID": "888"})
-        assert 仓库.read("用户A")["营地ID"] == "888"
+    def test_overwrites_same_user(self, store):
+        store.write("用户A", _CAMP)
+        store.write("用户A", {**_CAMP, "营地ID": "888"})
+        assert store.read("用户A")["营地ID"] == "888"
 
-    def test_文件名不含用户标识的原文(self, 仓库):
+    def test_filename_has_no_raw_user_id(self, store):
         # QQ 号可能带特殊字符，不能直接当文件名
-        仓库.write("12/34:56@qq.com", _营地)
-        assert 仓库.read("12/34:56@qq.com") is not None
-        for 文件 in 仓库.data_dir.iterdir():
-            assert "/" not in 文件.name
+        store.write("12/34:56@qq.com", _CAMP)
+        assert store.read("12/34:56@qq.com") is not None
+        for file in store.data_dir.iterdir():
+            assert "/" not in file.name
 
 
-class Test角色选择:
-    def test_默认没有选中角色(self, 仓库):
-        仓库.write("用户A", _营地)
-        assert 仓库.current_role("用户A") == ""
+class TestRoleSelection:
+    def test_no_role_selected_by_default(self, store):
+        store.write("用户A", _CAMP)
+        assert store.current_role("用户A") == ""
 
-    def test_可选中角色(self, 仓库):
-        仓库.write("用户A", _营地)
-        仓库.select_role("用户A", "432879689")
-        assert 仓库.current_role("用户A") == "432879689"
+    def test_can_select_role(self, store):
+        store.write("用户A", _CAMP)
+        store.select_role("用户A", "432879689")
+        assert store.current_role("用户A") == "432879689"
 
-    def test_选角色随绑定一起存(self, 仓库):
-        仓库.write("用户A", _营地)
-        仓库.select_role("用户A", "432879689")
-        assert 仓库.read("用户A")["角色ID"] == "432879689"
+    def test_role_saved_with_binding(self, store):
+        store.write("用户A", _CAMP)
+        store.select_role("用户A", "432879689")
+        assert store.read("用户A")["角色ID"] == "432879689"
 
-    def test_未绑定时选角色无效(self, 仓库):
-        仓库.select_role("用户B", "123")
-        assert 仓库.current_role("用户B") == ""
-
-
-class Test解绑:
-    def test_删除后读到None(self, 仓库):
-        仓库.write("用户A", _营地)
-        assert 仓库.delete("用户A") is not None
-        assert 仓库.read("用户A") is None
-
-    def test_删除返回原记录(self, 仓库):
-        仓库.write("用户A", _营地)
-        assert 仓库.delete("用户A")["营地ID"] == "1234567890"
-
-    def test_删除不存在的用户返回None(self, 仓库):
-        assert 仓库.delete("用户C") is None
-
-    def test_删除不影响其他用户(self, 仓库):
-        仓库.write("用户A", _营地)
-        仓库.write("用户B", _营地)
-        仓库.delete("用户A")
-        assert 仓库.read("用户B") is not None
+    def test_select_role_unbound_noop(self, store):
+        store.select_role("用户B", "123")
+        assert store.current_role("用户B") == ""
 
 
-class Test损坏文件:
-    def test_内容不是JSON时视为未绑定(self, 仓库):
-        仓库.write("用户A", _营地)
-        仓库.path_for("用户A").write_text("这不是 JSON", encoding="utf-8")
-        assert 仓库.read("用户A") is None
+class TestUnbind:
+    def test_read_after_delete_is_none(self, store):
+        store.write("用户A", _CAMP)
+        assert store.delete("用户A") is not None
+        assert store.read("用户A") is None
 
-    def test_缺关键字段时视为未绑定(self, 仓库):
-        仓库.write("用户A", _营地)
-        仓库.path_for("用户A").write_text(json.dumps({"别的": 1}), encoding="utf-8")
-        assert 仓库.read("用户A") is None
+    def test_delete_returns_record(self, store):
+        store.write("用户A", _CAMP)
+        assert store.delete("用户A")["营地ID"] == "1234567890"
+
+    def test_delete_missing_returns_none(self, store):
+        assert store.delete("用户C") is None
+
+    def test_delete_keeps_others(self, store):
+        store.write("用户A", _CAMP)
+        store.write("用户B", _CAMP)
+        store.delete("用户A")
+        assert store.read("用户B") is not None
 
 
-class Test文件权限:
-    def test_凭据文件权限收紧(self, 仓库):
+class TestCorruptFile:
+    def test_non_json_counts_as_unbound(self, store):
+        store.write("用户A", _CAMP)
+        store.path_for("用户A").write_text("这不是 JSON", encoding="utf-8")
+        assert store.read("用户A") is None
+
+    def test_missing_field_counts_as_unbound(self, store):
+        store.write("用户A", _CAMP)
+        store.path_for("用户A").write_text(json.dumps({"别的": 1}), encoding="utf-8")
+        assert store.read("用户A") is None
+
+
+class TestFilePermissions:
+    def test_credential_file_permissions(self, store):
         import os
 
-        仓库.write("用户A", _营地)
+        store.write("用户A", _CAMP)
         if os.name == "posix":
-            模式 = 仓库.path_for("用户A").stat().st_mode & 0o777
-            assert 模式 == 0o600
+            pattern = store.path_for("用户A").stat().st_mode & 0o777
+            assert pattern == 0o600
 
 
-class Test按昵称找人:
+class TestFindByNickname:
     """PK 用这条路，因为 QQ 官方平台拿不到被 @ 的人的标识。
 
     适配器只把「@机器人」转成组件，@别人在事件里连痕迹都没有（实测组件是
     `['qq_official', None]`、正文是 `'爱农 PK'`）。所以群里 PK 只能按名字点人。
     """
 
-    def test_写入时记下用户标识(self, 仓库):
+    def test_write_stores_user_id(self, store):
         """文件名是标识的哈希，反推不回去，所以要显式存一份。"""
-        仓库.write("用户A", _营地)
-        assert 仓库.read("用户A")["用户"] == "用户A"
+        store.write("用户A", _CAMP)
+        assert store.read("用户A")["用户"] == "用户A"
 
-    def test_全部列出所有绑定(self, 仓库):
-        仓库.write("用户A", _营地)
-        仓库.write("用户B", {**_营地, "营地ID": "999"})
-        assert len(仓库.iter_all()) == 2
+    def test_lists_all_bindings(self, store):
+        store.write("用户A", _CAMP)
+        store.write("用户B", {**_CAMP, "营地ID": "999"})
+        assert len(store.iter_all()) == 2
 
-    def test_空目录返回空表(self, 仓库):
-        assert 仓库.iter_all() == []
+    def test_empty_dir_returns_empty(self, store):
+        assert store.iter_all() == []
 
-    def test_损坏文件被跳过(self, 仓库):
-        仓库.write("用户A", _营地)
-        (仓库.data_dir / "坏文件.json").write_text("不是 JSON", encoding="utf-8")
-        assert len(仓库.iter_all()) == 1
+    def test_corrupt_file_skipped(self, store):
+        store.write("用户A", _CAMP)
+        (store.data_dir / "坏文件.json").write_text("不是 JSON", encoding="utf-8")
+        assert len(store.iter_all()) == 1
 
-    def test_按昵称精确命中(self, 仓库):
-        仓库.write("用户A", {**_营地, "昵称": "蕾蜜"})
-        命中 = 仓库.find_by_nickname("蕾蜜")
-        assert len(命中) == 1
-        assert 命中[0]["用户"] == "用户A"
+    def test_exact_nickname_match(self, store):
+        store.write("用户A", {**_CAMP, "昵称": "蕾蜜"})
+        matched = store.find_by_nickname("蕾蜜")
+        assert len(matched) == 1
+        assert matched[0]["用户"] == "用户A"
 
-    def test_大小写不敏感(self, 仓库):
-        仓库.write("用户A", {**_营地, "昵称": "ZnNe"})
-        assert len(仓库.find_by_nickname("znne")) == 1
+    def test_case_insensitive(self, store):
+        store.write("用户A", {**_CAMP, "昵称": "ZnNe"})
+        assert len(store.find_by_nickname("znne")) == 1
 
-    def test_精确优先于子串(self, 仓库):
-        仓库.write("用户A", {**_营地, "昵称": "蕾"})
-        仓库.write("用户B", {**_营地, "营地ID": "999", "昵称": "蕾蜜"})
-        命中 = 仓库.find_by_nickname("蕾")
-        assert [记录["用户"] for 记录 in 命中] == ["用户A"]
+    def test_exact_before_substring(self, store):
+        store.write("用户A", {**_CAMP, "昵称": "蕾"})
+        store.write("用户B", {**_CAMP, "营地ID": "999", "昵称": "蕾蜜"})
+        matched = store.find_by_nickname("蕾")
+        assert [record["用户"] for record in matched] == ["用户A"]
 
-    def test_没有精确命中时给子串(self, 仓库):
-        仓库.write("用户A", {**_营地, "昵称": "蕾蜜酱"})
-        命中 = 仓库.find_by_nickname("蕾蜜")
-        assert [记录["用户"] for 记录 in 命中] == ["用户A"]
+    def test_substring_when_no_exact(self, store):
+        store.write("用户A", {**_CAMP, "昵称": "蕾蜜酱"})
+        matched = store.find_by_nickname("蕾蜜")
+        assert [record["用户"] for record in matched] == ["用户A"]
 
-    def test_能返回多个让上层去问(self, 仓库):
+    def test_returns_multiple(self, store):
         # 没有精确命中时才走子串，这里两个都只是包含「小明」。
-        仓库.write("用户A", {**_营地, "昵称": "小明A"})
-        仓库.write("用户B", {**_营地, "营地ID": "999", "昵称": "小明B"})
-        assert len(仓库.find_by_nickname("小明")) == 2
+        store.write("用户A", {**_CAMP, "昵称": "小明A"})
+        store.write("用户B", {**_CAMP, "营地ID": "999", "昵称": "小明B"})
+        assert len(store.find_by_nickname("小明")) == 2
 
-    def test_有精确命中就不再给子串(self, 仓库):
-        仓库.write("用户A", {**_营地, "昵称": "小明"})
-        仓库.write("用户B", {**_营地, "营地ID": "999", "昵称": "小明明"})
-        assert [记录["用户"] for 记录 in 仓库.find_by_nickname("小明")] == ["用户A"]
+    def test_exact_match_stops_substring(self, store):
+        store.write("用户A", {**_CAMP, "昵称": "小明"})
+        store.write("用户B", {**_CAMP, "营地ID": "999", "昵称": "小明明"})
+        assert [record["用户"] for record in store.find_by_nickname("小明")] == ["用户A"]
 
-    def test_找不到返回空表(self, 仓库):
-        仓库.write("用户A", {**_营地, "昵称": "蕾蜜"})
-        assert 仓库.find_by_nickname("张三") == []
+    def test_missing_returns_empty(self, store):
+        store.write("用户A", {**_CAMP, "昵称": "蕾蜜"})
+        assert store.find_by_nickname("张三") == []
 
-    def test_空名字返回空表(self, 仓库):
-        仓库.write("用户A", {**_营地, "昵称": "蕾蜜"})
-        assert 仓库.find_by_nickname("") == []
-        assert 仓库.find_by_nickname("   ") == []
+    def test_empty_nickname_returns_empty(self, store):
+        store.write("用户A", {**_CAMP, "昵称": "蕾蜜"})
+        assert store.find_by_nickname("") == []
+        assert store.find_by_nickname("   ") == []
 
-    def test_老记录没存昵称时不匹配(self, 仓库):
-        仓库.write("用户A", _营地)
-        assert 仓库.find_by_nickname("蕾蜜") == []
+    def test_old_record_without_nickname(self, store):
+        store.write("用户A", _CAMP)
+        assert store.find_by_nickname("蕾蜜") == []
 
 
-class Test净化昵称:
+class TestCleanNickname:
     """昵称会拼进 PK 提示词：换行能伪造指令，零宽字符能让两个名字看着一样。"""
 
-    def test_换行与制表符被去掉(self):
+    def test_strips_newline_and_tab(self):
         assert clean_nickname("老\n王\t") == "老王"
 
-    def test_零宽字符被去掉(self):
+    def test_strips_zero_width(self):
         assert clean_nickname("老\u200b王") == "老王"
 
-    def test_首尾空白被压掉(self):
+    def test_trims_whitespace(self):
         assert clean_nickname("  老王  ") == "老王"
 
-    def test_空值不抛(self):
+    def test_empty_value_no_raise(self):
         assert clean_nickname("") == ""
         assert clean_nickname(None) == ""

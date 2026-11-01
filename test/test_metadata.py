@@ -15,12 +15,12 @@ from pathlib import Path
 
 import yaml
 
-仓库根 = Path(__file__).resolve().parent.parent
-元数据路径 = 仓库根 / "metadata.yaml"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+METADATA_PATH = REPO_ROOT / "metadata.yaml"
 
 # 市场自己用的分类枚举。填错的话市场不报错，只是归到「其他」或者显示
 # [MISSING]，所以必须在这里拦。
-合法分类 = {
+valid_categories = {
     "其他",
     "工具",
     "娱乐",
@@ -33,54 +33,56 @@ import yaml
 }
 
 
-def _元数据() -> dict:
-    with 元数据路径.open(encoding="utf-8") as 文件:
-        return yaml.safe_load(文件)
+def _metadata() -> dict:
+    with METADATA_PATH.open(encoding="utf-8") as file:
+        return yaml.safe_load(file)
 
 
-def test_元数据能解析():
+def test_metadata_parses():
     """YAML 写坏了这里就会炸，比等市场解析失败早。"""
-    数据 = _元数据()
-    assert isinstance(数据, dict), "metadata.yaml 解析结果不是字典"
-    assert 数据, "metadata.yaml 是空的"
+    data = _metadata()
+    assert isinstance(data, dict), "metadata.yaml 解析结果不是字典"
+    assert data, "metadata.yaml 是空的"
 
 
-def test_分类填了且合法():
+def test_category_filled_and_valid():
     """不填会被默认成「其他」，详情页显示成 [MISSING: ...其他]。"""
-    分类 = _元数据().get("category")
-    assert 分类, "metadata.yaml 缺 category，市场会归到「其他」并在详情页显示 [MISSING]"
-    assert 分类 in 合法分类, f"category={分类!r} 不在市场分类里。可选：{sorted(合法分类)}"
+    category = _metadata().get("category")
+    assert category, "metadata.yaml 缺 category，市场会归到「其他」并在详情页显示 [MISSING]"
+    assert category in valid_categories, (
+        f"category={category!r} 不在市场分类里。可选：{sorted(valid_categories)}"
+    )
 
 
-def test_标签是列表():
+def test_tags_are_list():
     """tags 要写成 YAML 列表。写成逗号分隔的字符串，市场不会拆。"""
-    标签 = _元数据().get("tags")
-    assert 标签, "metadata.yaml 缺 tags，市场搜索里不好找"
-    assert isinstance(标签, list), f"tags 要是列表，现在是 {type(标签).__name__}"
-    assert all(isinstance(t, str) and t.strip() for t in 标签), f"标签得都是非空字符串：{标签}"
+    tags = _metadata().get("tags")
+    assert tags, "metadata.yaml 缺 tags，市场搜索里不好找"
+    assert isinstance(tags, list), f"tags 要是列表，现在是 {type(tags).__name__}"
+    assert all(isinstance(t, str) and t.strip() for t in tags), f"标签得都是非空字符串：{tags}"
 
 
-def test_标签含游戏():
+def test_tags_include_game():
     """游戏类插件的惯例是打「游戏」标签，搜索按标签过滤。"""
-    assert "游戏" in (_元数据().get("tags") or []), "tags 里应有「游戏」"
+    assert "游戏" in (_metadata().get("tags") or []), "tags 里应有「游戏」"
 
 
-def test_简介字段齐全():
+def test_description_fields_complete():
     """界面上会显示这些，缺一个就少一块信息。"""
-    数据 = _元数据()
-    for 字段 in ("name", "display_name", "short_desc", "desc", "version", "author", "repo"):
-        assert 数据.get(字段), f"metadata.yaml 缺 {字段}"
+    data = _metadata()
+    for field in ("name", "display_name", "short_desc", "desc", "version", "author", "repo"):
+        assert data.get(field), f"metadata.yaml 缺 {field}"
 
 
-def test_简介长度适合界面():
+def test_description_length_sane():
     """short_desc 显示在紧凑位置，塞太长会溢出或被截。"""
-    短 = _元数据().get("short_desc", "")
-    assert len(短) <= 40, f"short_desc {len(短)} 字，太长了，建议控制在 40 字内"
+    short = _metadata().get("short_desc", "")
+    assert len(short) <= 40, f"short_desc {len(short)} 字，太长了，建议控制在 40 字内"
 
 
 # 取自 AstrBot 的 ADAPTER_NAME_2_TYPE（astrbot/core/star/filter/
 # platform_adapter_type.py）。平台名拼错不会报错，只是标记不生效。
-合法平台 = {
+valid_platforms = {
     "aiocqhttp",
     "qq_official",
     "qq_official_webhook",
@@ -104,15 +106,19 @@ def test_简介长度适合界面():
 }
 
 
-def test_平台名合法():
+def test_platform_name_valid():
     """拼错只是标记不生效，不会在任何地方报错，所以在这里拦。"""
-    平台 = _元数据().get("support_platforms")
-    assert 平台, "metadata.yaml 缺 support_platforms"
-    assert isinstance(平台, list), f"support_platforms 要是列表，现在是 {type(平台).__name__}"
-    非法 = [p for p in 平台 if p not in 合法平台]
-    assert not 非法, f"这些平台名不在 AstrBot 的枚举里：{非法}。可选：{sorted(合法平台)}"
+    platform = _metadata().get("support_platforms")
+    assert platform, "metadata.yaml 缺 support_platforms"
+    assert isinstance(platform, list), (
+        f"support_platforms 要是列表，现在是 {type(platform).__name__}"
+    )
+    invalid = [p for p in platform if p not in valid_platforms]
+    assert not invalid, (
+        f"这些平台名不在 AstrBot 的枚举里：{invalid}。可选：{sorted(valid_platforms)}"
+    )
 
 
-def test_声明了_qq_官方():
+def test_declares_qq_official():
     """主要在 QQ 官方 bot 上用，漏了它市场页面上的平台标记就是错的。"""
-    assert "qq_official" in (_元数据().get("support_platforms") or [])
+    assert "qq_official" in (_metadata().get("support_platforms") or [])

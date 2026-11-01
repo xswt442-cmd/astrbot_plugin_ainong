@@ -16,96 +16,99 @@ import ast
 import re
 from pathlib import Path
 
-入口 = Path(__file__).resolve().parent.parent / "main.py"
-源码 = 入口.read_text(encoding="utf-8")
-树 = ast.parse(源码)
+entry = Path(__file__).resolve().parent.parent / "main.py"
+source = entry.read_text(encoding="utf-8")
+tree = ast.parse(source)
 
 
-def _方法节点(类名: str, 方法名: str):
-    for 节点 in ast.walk(树):
-        if isinstance(节点, ast.ClassDef) and 节点.name == 类名:
-            for 项 in 节点.body:
-                if isinstance(项, (ast.FunctionDef, ast.AsyncFunctionDef)) and 项.name == 方法名:
-                    return 项
-    raise AssertionError(f"main.py 里找不到 {类名}.{方法名}")
+def _method_node(class_name: str, method_name: str):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            for item in node.body:
+                if (
+                    isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and item.name == method_name
+                ):
+                    return item
+    raise AssertionError(f"main.py 里找不到 {class_name}.{method_name}")
 
 
-def _方法体(类名: str, 方法名: str) -> list[ast.stmt]:
-    return _方法节点(类名, 方法名).body
+def _method_body(class_name: str, method_name: str) -> list[ast.stmt]:
+    return _method_node(class_name, method_name).body
 
 
-def _方法源码(类名: str, 方法名: str) -> str:
+def _method_source(class_name: str, method_name: str) -> str:
     """整个方法的**代码**（含装饰器、含嵌套函数），注释不带。
 
     走 `ast.unparse` 而不是 `ast.get_source_segment`：后者会把注释一起带进来，
     于是注释里写个 `self._完成` 就能让 `"... not in 片段"` 这类断言误报——
     这条已经踩过一次（bug 修好了，测试反而红）。
     """
-    节点 = _方法节点(类名, 方法名)
-    return ast.unparse(节点)
+    node = _method_node(class_name, method_name)
+    return ast.unparse(node)
 
 
-def _调用的方法(方法名: str) -> list[ast.Call]:
+def _called_methods(method_name: str) -> list[ast.Call]:
     """在某个方法体里找到对指定方法的调用，按顺序返回行号。"""
-    行号 = []
-    for 节点 in _方法体("Main", 方法名):
-        for 子 in ast.walk(节点):
-            if isinstance(子, ast.Call) and isinstance(子.func, ast.Attribute):
-                if 子.func.attr == 方法名:
-                    行号.append(子.lineno)
-    return 行号
+    lineno = []
+    for node in _method_body("Main", method_name):
+        for child in ast.walk(node):
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
+                if child.func.attr == method_name:
+                    lineno.append(child.lineno)
+    return lineno
 
 
-def test_入口能解析():
-    assert 源码, "main.py 读出来是空的"
+def test_entry_parses():
+    assert source, "main.py 读出来是空的"
 
 
-def test_通知在清理之前调用():
+def test_notify_before_cleanup():
     """_通知 依赖 _事件 与 _会话标识，清理会 pop 掉它们。"""
-    片段 = _方法源码("Main", "_on_auth_code")
-    最后一次通知 = 片段.rfind("_notify(")
-    清理位置 = 片段.rfind("_cleanup_session(")
-    assert 最后一次通知 != -1, "_收到授权码 里没有 _通知 调用"
-    assert 清理位置 != -1, "_收到授权码 里没有 _清理会话 调用"
-    assert 最后一次通知 < 清理位置, (
+    segment = _method_source("Main", "_on_auth_code")
+    last_notify = segment.rfind("_notify(")
+    cleanup_pos = segment.rfind("_cleanup_session(")
+    assert last_notify != -1, "_收到授权码 里没有 _通知 调用"
+    assert cleanup_pos != -1, "_收到授权码 里没有 _清理会话 调用"
+    assert last_notify < cleanup_pos, (
         "_收到授权码 里 _清理会话 出现在 _通知 之前，通知会被清掉的事件与标识"
     )
 
 
-def test_扫码失败里也是先通知再清理():
+def test_scan_failure_notifies_before_cleanup():
     """_扫码失败 里的顺序同样关键，这里最容易写反。"""
-    片段 = _方法源码("Main", "_on_scan_failed")
-    通知 = 片段.rfind("_notify(")
-    清理 = 片段.rfind("_cleanup_session(")
-    assert 通知 != -1, "_扫码失败 里没有 _通知 调用"
-    assert 清理 != -1, "_扫码失败 里没有 _清理会话 调用"
-    assert 通知 < 清理, "_扫码失败 里先清理再通知，事件已被 pop，通知发不出去"
+    segment = _method_source("Main", "_on_scan_failed")
+    notify = segment.rfind("_notify(")
+    cleanup = segment.rfind("_cleanup_session(")
+    assert notify != -1, "_扫码失败 里没有 _通知 调用"
+    assert cleanup != -1, "_扫码失败 里没有 _清理会话 调用"
+    assert notify < cleanup, "_扫码失败 里先清理再通知，事件已被 pop，通知发不出去"
 
 
-def test_清理会话清掉三样东西():
+def test_cleanup_clears_three_things():
     """事件、会话标识、会话，三样都归它管。漏一样就会漏通知或泄漏对象。"""
-    for 行 in _方法体("Main", "_cleanup_session"):
-        if isinstance(行, ast.Expr) and isinstance(行.value, ast.Await):
-            行 = 行.value.value
-        if isinstance(行, ast.Call) and isinstance(行.func, ast.Attribute):
-            if 行.func.attr == "pop" and isinstance(行.func.value, ast.Attribute):
-                assert 行.func.value.attr in {"_events", "_origins"}, (
-                    f"_清理会话 里 pop 了 {行.func.value.attr}，只该清 _事件 与 _会话标识"
+    for line in _method_body("Main", "_cleanup_session"):
+        if isinstance(line, ast.Expr) and isinstance(line.value, ast.Await):
+            line = line.value.value
+        if isinstance(line, ast.Call) and isinstance(line.func, ast.Attribute):
+            if line.func.attr == "pop" and isinstance(line.func.value, ast.Attribute):
+                assert line.func.value.attr in {"_events", "_origins"}, (
+                    f"_清理会话 里 pop 了 {line.func.value.attr}，只该清 _事件 与 _会话标识"
                 )
 
 
-def test_回调是单参协程():
+def test_callback_is_single_arg_coroutine():
     """等授权码 按单参调用回调，传双参进去就是 TypeError。"""
-    片段 = _方法源码("Main", "_bind")
-    assert "def _done(" in 片段, "绑定 里的回调应是只收一个参数的协程"
-    assert "self._on_auth_code(user_id," in 片段, "回调里要把用户标识传下去"
+    segment = _method_source("Main", "_bind")
+    assert "def _done(" in segment, "绑定 里的回调应是只收一个参数的协程"
+    assert "self._on_auth_code(user_id," in segment, "回调里要把用户标识传下去"
     # 不能直接把双参方法当回调传出去
-    assert "start_waiting(self._on_auth_code" not in 片段, (
+    assert "start_waiting(self._on_auth_code" not in segment, (
         "别把 _收到授权码 直接当回调传，等授权码 只传一个参数"
     )
 
 
-def test_QQ_回调要_await_换票():
+def test_qq_callback_awaits_exchange():
     """QQ 那条的回调必须是协程，且 `换取平台凭据` 要 await。
 
     v0.1.8 线上这行写的是 `lambda code: self._完成(换取平台凭据(code))`，两个
@@ -118,129 +121,131 @@ def test_QQ_回调要_await_换票():
     两者都发生在**扫码成功之后**，表现是"扫完了却报错、绑不上"，日志里只有
     一行 `扫码等待失败`。
     """
-    片段 = _方法源码("Main", "_bind")
-    assert "self._完成" not in 片段, "`_完成` 是局部函数，写 self._完成 会 AttributeError"
-    assert "await exchange_platform_credentials(" in 片段, "换票必须 await，否则传下去的是协程对象"
-
-
-def test_有状态指令():
-    """扫码过程用户看不到结果，需要能自己查。"""
-    指令 = _指令集()
-    assert {"绑定微信", "绑定QQ", "解绑", "战绩", "状态", "帮助"} <= 指令, (
-        f"指令不全：{sorted(指令)}"
+    segment = _method_source("Main", "_bind")
+    assert "self._完成" not in segment, "`_完成` 是局部函数，写 self._完成 会 AttributeError"
+    assert "await exchange_platform_credentials(" in segment, (
+        "换票必须 await，否则传下去的是协程对象"
     )
 
 
-def _指令集() -> set[str]:
-    指令: set[str] = set()
-    for 节点 in ast.walk(树):
-        if isinstance(节点, ast.Call) and isinstance(节点.func, ast.Attribute):
-            if 节点.func.attr == "command" and 节点.args:
-                第一个 = 节点.args[0]
-                if isinstance(第一个, ast.Constant) and isinstance(第一个.value, str):
-                    指令.add(第一个.value)
-    return 指令
+def test_has_status_command():
+    """扫码过程用户看不到结果，需要能自己查。"""
+    command = _command_set()
+    assert {"绑定微信", "绑定QQ", "解绑", "战绩", "状态", "帮助"} <= command, (
+        f"指令不全：{sorted(command)}"
+    )
 
 
-def test_PK_从消息里找对手而不是命令参数():
+def _command_set() -> set[str]:
+    command: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "command" and node.args:
+                first = node.args[0]
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    command.add(first.value)
+    return command
+
+
+def test_pk_finds_opponent_from_message():
     """PK 的对手要从消息里捡。
 
     群里 @ 一个人，多数平台把它放进消息组件而不是命令参数，参数常常是空的；
     QQ 官方平台更极端——@别人根本不生成组件，只有正文里一段 `<@!id>`。
     所以对手必须用 `找对手` 从组件+正文里捡，不能只读 `目标`。
     """
-    片段 = _方法源码("Main", "PK")
-    assert "find_opponent(event.get_messages()" in 片段.replace("\n", ""), (
+    segment = _method_source("Main", "PK")
+    assert "find_opponent(event.get_messages()" in segment.replace("\n", ""), (
         "对手要用 find_opponent 从消息里捡，别只读命令参数"
     )
-    assert "get_self_id" in _方法源码("Main", "_bot_id"), (
+    assert "get_self_id" in _method_source("Main", "_bot_id"), (
         "要把机器人自己的标识排掉，否则「@机器人 PK @某人」会拿机器人当对手"
     )
 
 
-def test_PK_支持按昵称找对手():
+def test_pk_supports_nickname_lookup():
     """昵称是 QQ 官方平台上的主路径。
 
     实测：群里 @ 别人时，事件里的组件是 `['qq_official', None]`、正文是
     `'爱农 PK'` —— 被 @ 的人的标识**完全不出现**。所以只靠 @ 的话这个平台上
     根本点不到人，必须能按昵称找，而且找到后只有记录没有标识，得能按记录查。
     """
-    片段 = _方法源码("Main", "PK")
-    assert "find_by_nickname" in 片段, "只靠 @ 定位对手，在 QQ 官方平台用不了"
-    assert "_fetch_battles_with_stats" in 片段, "对手只有凭据记录，没有用户标识"
-    assert "contrast_points" in 片段, "逐项对比要由代码算，交给模型它会端水"
+    segment = _method_source("Main", "PK")
+    assert "find_by_nickname" in segment, "只靠 @ 定位对手，在 QQ 官方平台用不了"
+    assert "_fetch_battles_with_stats" in segment, "对手只有凭据记录，没有用户标识"
+    assert "contrast_points" in segment, "逐项对比要由代码算，交给模型它会端水"
 
 
-def test_绑定有微信与_qq_两条():
+def test_bind_has_wechat_and_qq():
     """两条授权路径是分开的：微信纯 HTTP，QQ 要浏览器侧车。
 
     别合成一个「绑定」再靠参数选——QQ 那条在侧车不可用时要给明确错误，
     合成一条就只能说「绑定失败」。
     """
-    指令 = _指令集()
-    assert "绑定微信" in 指令
-    assert "绑定QQ" in 指令
-    assert "绑定" not in 指令, "绑定应该拆成两条，别用一个入口混着选"
+    command = _command_set()
+    assert "绑定微信" in command
+    assert "绑定QQ" in command
+    assert "绑定" not in command, "绑定应该拆成两条，别用一个入口混着选"
 
 
-def test_绑定_保留旧指令_作别名():
+def test_bind_keeps_old_command_as_alias():
     """老用户发 /爱农 绑定 不该突然失效——它是 绑定微信 的别名。"""
-    for 节点 in ast.walk(树):
-        if not isinstance(节点, ast.AsyncFunctionDef):
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.AsyncFunctionDef):
             continue
-        if 节点.name not in ("绑定微信", "绑定QQ"):
+        if node.name not in ("绑定微信", "绑定QQ"):
             continue
-        别名: set[str] = set()
-        for 装饰器 in 节点.decorator_list:
-            if isinstance(装饰器, ast.Call) and isinstance(装饰器.func, ast.Attribute):
-                if 装饰器.func.attr != "command":
+        alias: set[str] = set()
+        for decorator in node.decorator_list:
+            if isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute):
+                if decorator.func.attr != "command":
                     continue
-                for 关键字 in 装饰器.keywords:
-                    if 关键字.arg == "alias" and isinstance(关键字.value, ast.Set):
-                        别名 = {
+                for keyword in decorator.keywords:
+                    if keyword.arg == "alias" and isinstance(keyword.value, ast.Set):
+                        alias = {
                             e.value
-                            for e in 关键字.value.elts
+                            for e in keyword.value.elts
                             if isinstance(e, ast.Constant) and isinstance(e.value, str)
                         }
-        assert "绑定" in 别名 or "绑定qq" in 别名, (
-            f"{节点.name} 没有保留旧指令名作别名，会让老用户的 /爱农 绑定 失效"
+        assert "绑定" in alias or "绑定qq" in alias, (
+            f"{node.name} 没有保留旧指令名作别名，会让老用户的 /爱农 绑定 失效"
         )
 
 
-def test_侧车地址来自配置():
+def test_sidecar_url_from_config():
     """QQ 要连侧车，地址不能硬编码——部署时容器名可能不同。"""
-    片段 = _方法源码("Main", "_sidecar_url")
-    assert "self.config.get" in 片段, "侧车地址应从配置读，不要写死"
+    segment = _method_source("Main", "_sidecar_url")
+    assert "self.config.get" in segment, "侧车地址应从配置读，不要写死"
 
 
-def test_有改昵称的指令():
+def test_has_nickname_command():
     """绑定时自动记的平台名不可靠。
 
     QQ 官方接口回的是 QQ 昵称而不是群昵称，实测服务器上有人是「……」——
     照那个名字 PK 根本点不到人。所以要有自己设的出口。
     """
-    assert "昵称" in _指令集(), "缺 /爱农 昵称，PK 名字没法自己定"
+    assert "昵称" in _command_set(), "缺 /爱农 昵称，PK 名字没法自己定"
 
 
-def test_昵称写入的是凭据记录而不是别处():
+def test_nickname_written_into_credential():
     """PK 按昵称找人走的是凭据仓库，名字要落在同一份记录里。"""
-    片段 = _方法源码("Main", "nickname")
-    assert "_store.write" in 片段, "名字要写进凭据记录，否则 PK 找不到"
-    assert "昵称" in 片段
+    segment = _method_source("Main", "nickname")
+    assert "_store.write" in segment, "名字要写进凭据记录，否则 PK 找不到"
+    assert "昵称" in segment
 
 
-def test_有开一局指令():
-    assert "开一局" in _指令集(), "缺 /爱农 开一局"
+def test_has_play_match_command():
+    assert "开一局" in _command_set(), "缺 /爱农 开一局"
 
 
-def test_开一局胜负由代码抽():
+def test_match_outcome_drawn_in_code():
     """胜负不交给模型定：模型没有随机性，连开十局都是「超神带飞」。"""
-    片段 = _方法源码("Main", "play_match_cmd")
-    assert "draw_outcome" in 片段, "胜负要按真实胜率抽好再交给模型"
-    assert "match_prompt" in 片段
+    segment = _method_source("Main", "play_match_cmd")
+    assert "draw_outcome" in segment, "胜负要按真实胜率抽好再交给模型"
+    assert "match_prompt" in segment
 
 
-class Test日志出口:
+class TestLoggerSource:
     """插件规范：logger 必须且只能从 `astrbot.api` 取，不许用内置 `logging`。
 
     上架审核第一次就是被这一条驳回的——`ainong/auth/` 下两个模块用了内置
@@ -248,29 +253,29 @@ class Test日志出口:
     所以这里扫整个包。
     """
 
-    def test_包内不用内置logging(self):
-        违规 = [
-            路径.name
-            for 路径 in sorted(入口.parent.joinpath("ainong").rglob("*.py"))
-            if re.search(r"^\s*(?:import logging|from logging)\b", 路径.read_text("utf-8"), re.M)
+    def test_package_avoids_builtin_logging(self):
+        violation = [
+            path.name
+            for path in sorted(entry.parent.joinpath("ainong").rglob("*.py"))
+            if re.search(r"^\s*(?:import logging|from logging)\b", path.read_text("utf-8"), re.M)
         ]
-        assert not 违规, f"这些文件用了内置 logging，要改成从 astrbot.api 取：{违规}"
+        assert not violation, f"这些文件用了内置 logging，要改成从 astrbot.api 取：{violation}"
 
-    def test_logger_从_astrbot_取(self):
-        assert re.search(r"^from astrbot\.api import .*\blogger\b", 源码, re.M)
+    def test_logger_from_astrbot(self):
+        assert re.search(r"^from astrbot\.api import .*\blogger\b", source, re.M)
 
-    def test_日志出口自己从_astrbot_取(self):
+    def test_log_module_takes_logger_from_astrbot(self):
         """auth/ 与 camp/ 不 import astrbot，日志出口必须自己从框架取。
 
         审核规则是「logger 必须且只能从 astrbot.api 导入」。钩子只在本地单测
         里接管，运行期由 `log.py` 直接拿框架 logger。
         """
-        出口 = (入口.parent / "ainong" / "log.py").read_text(encoding="utf-8")
-        assert re.search(r"^\s*from astrbot\.api import logger", 出口, re.M)
-        assert not re.search(r"^\s*(?:import|from)\s+logging\b", 出口, re.M)
+        exit = (entry.parent / "ainong" / "log.py").read_text(encoding="utf-8")
+        assert re.search(r"^\s*from astrbot\.api import logger", exit, re.M)
+        assert not re.search(r"^\s*(?:import|from)\s+logging\b", exit, re.M)
 
 
-class Test有没有数据靠返回值判断:
+class TestDataAvailabilityByReturnValue:
     """不能靠文本前缀判断数据可用性。
 
     这个角色没有可查的近期战绩时，`汇总文本` 返回的是一句「这个角色还没有可查的
@@ -278,127 +283,129 @@ class Test有没有数据靠返回值判断:
     锐评会把这句当成数据喂给模型，而锐评提示要求写够 3 个具体数字，模型只能编。
     """
 
-    def test_读战绩返回文本与统计字典(self):
-        片段 = _方法源码("Main", "_fetch_battles")
-        assert "tuple[str, dict[str, Any] | None]" in 片段
-        assert "'还没绑定，先发 /爱农 绑定微信 或 绑定QQ。', None" in 片段
+    def test_fetch_battles_returns_text_and_stats(self):
+        segment = _method_source("Main", "_fetch_battles")
+        assert "tuple[str, dict[str, Any] | None]" in segment
+        assert "'还没绑定，先发 /爱农 绑定微信 或 绑定QQ。', None" in segment
 
-    def test_没有场次时统计字典是_None(self):
-        片段 = _方法源码("Main", "_fetch_battles_with_stats")
-        assert "return (text, None)" in 片段
-        assert "return (f'读取战绩失败：{exc}', None)" in 片段
+    def test_no_matches_stats_is_none(self):
+        segment = _method_source("Main", "_fetch_battles_with_stats")
+        assert "return (text, None)" in segment
+        assert "return (f'读取战绩失败：{exc}', None)" in segment
 
-    def test_锐评看统计字典而不是文本(self):
-        assert "if stats is None:" in _方法源码("Main", "review_cmd")
+    def test_review_reads_stats_dict(self):
+        assert "if stats is None:" in _method_source("Main", "review_cmd")
 
-    def test_开一局看统计字典(self):
-        assert "if stats is None:" in _方法源码("Main", "play_match_cmd")
+    def test_play_match_reads_stats_dict(self):
+        assert "if stats is None:" in _method_source("Main", "play_match_cmd")
 
-    def test_PK_两边都看统计字典(self):
-        片段 = _方法源码("Main", "PK")
-        assert "if my_stats is None:" in 片段
-        assert "if opponent_stats is None:" in 片段
+    def test_pk_reads_both_stats_dicts(self):
+        segment = _method_source("Main", "PK")
+        assert "if my_stats is None:" in segment
+        assert "if opponent_stats is None:" in segment
 
-    def test_前缀判断已经不在了(self):
+    def test_prefix_check_removed(self):
         """那个判断被统计字典取代了，留着会有人以为还能用。"""
-        assert "_战绩不可用" not in 源码
+        assert "_战绩不可用" not in source
 
 
-def _别名集() -> set[str]:
+def _alias_set() -> set[str]:
     """类体里 `@爱农.command("x", alias={...})` 声明的全部名字与别名。"""
-    出: set[str] = set()
-    for 节点 in ast.walk(树):
-        if not isinstance(节点, ast.Call) or not isinstance(节点.func, ast.Attribute):
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
-        if 节点.func.attr != "command" or not 节点.args:
+        if node.func.attr != "command" or not node.args:
             continue
-        第一个 = 节点.args[0]
-        if isinstance(第一个, ast.Constant) and isinstance(第一个.value, str):
-            出.add(第一个.value)
-        for 关键字 in 节点.keywords:
-            if 关键字.arg == "alias" and isinstance(关键字.value, ast.Set):
-                出.update(
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            out.add(first.value)
+        for keyword in node.keywords:
+            if keyword.arg == "alias" and isinstance(keyword.value, ast.Set):
+                out.update(
                     e.value
-                    for e in 关键字.value.elts
+                    for e in keyword.value.elts
                     if isinstance(e, ast.Constant) and isinstance(e.value, str)
                 )
-    return 出
+    return out
 
 
-def _帮助块() -> str:
-    起点 = 源码.index('_HELP_TEXT = """') + len('_HELP_TEXT = """')
-    return 源码[起点 : 源码.index('"""', 起点)]
+def _help_block() -> str:
+    start = source.index('_HELP_TEXT = """') + len('_HELP_TEXT = """')
+    return source[start : source.index('"""', start)]
 
 
-class Test帮助文案:
-    def test_每个指令都在帮助里(self):
+class TestHelpText:
+    def test_every_command_in_help(self):
         """帮助漏一条，用户就只能靠猜或问。"""
-        缺 = sorted(名 for 名 in _指令集() if f"/爱农 {名}" not in _帮助块())
-        assert not 缺, f"帮助文本里没列这些指令：{缺}"
+        missing = sorted(name for name in _command_set() if f"/爱农 {name}" not in _help_block())
+        assert not missing, f"帮助文本里没列这些指令：{missing}"
 
-    def test_帮助首行是产品名加游戏名(self):
-        assert _帮助块().lstrip().startswith("爱农 · ")
+    def test_help_first_line_has_product_and_game(self):
+        assert _help_block().lstrip().startswith("爱农 · ")
 
-    def test_标题写明数据来自哪里(self):
+    def test_title_states_data_source(self):
         """文案收成一行一句后，数据来源只留在标题里。"""
-        assert "王者营地" in _帮助块().splitlines()[0]
+        assert "王者营地" in _help_block().splitlines()[0]
 
-    def test_说明自然语言也能用(self):
-        assert "自然语言" in _帮助块()
+    def test_help_mentions_natural_language(self):
+        assert "自然语言" in _help_block()
 
 
-class Test落空兜底:
-    def test_指令组挂了兜底过滤器(self):
+class TestFallbackFilter:
+    def test_command_group_has_fallback_filter(self):
         """指令落空时消息会原样进模型，模型收到普通提问就开始编。"""
-        for 节点 in ast.walk(树):
-            if isinstance(节点, ast.ClassDef) and 节点.name == "Main":
-                for 项 in 节点.body:
-                    if isinstance(项, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name == "Main":
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         assert any(
-                            "custom_filter" in ast.unparse(装饰) for 装饰 in 项.decorator_list
+                            "custom_filter" in ast.unparse(deco) for deco in item.decorator_list
                         ), "指令组方法上要挂 @custom_filter(_落空兜底)"
                         return
         raise AssertionError("main.py 里没有 Main 类")
 
-    def test_兜底别名清单与指令一致(self):
+    def test_fallback_alias_list_matches_commands(self):
         """`ainong.fallback.子命令名` 是手抄的，main.py 改了别名忘了改它，
         用户打那个别名就会拿到一句「不是子命令」。"""
         from ainong.fallback import SUBCOMMANDS
 
-        实际 = _别名集()
-        缺 = 实际 - SUBCOMMANDS
-        assert not 缺, f"这些指令/别名没写进 兜底.子命令名：{sorted(缺)}"
+        actual = _alias_set()
+        missing = actual - SUBCOMMANDS
+        assert not missing, f"这些指令/别名没写进 兜底.子命令名：{sorted(missing)}"
 
-    def test_组别名带上斜杠(self):
+    def test_group_alias_has_slash(self):
         """QQ 官方的 At 唤醒分支不剥 message_str 里的 `/`。
 
         那条分支只置 `wake_prefix = ""`，于是 `@机器人 /爱农 战绩` 的
         message_str 仍是 `/爱农 战绩`，组名 `爱农` 匹配不上，整条指令静默
         失败。加一个带斜杠的组别名，两种写法都能进。
         """
-        assert "_GROUP_ALIASES" in 源码
-        assert 'f"/{_GROUP}"' in 源码
+        assert "_GROUP_ALIASES" in source
+        assert 'f"/{_GROUP}"' in source
 
-    def test_兜底_filter_只_return_True(self):
+    def test_fallback_filter_only_returns_true(self):
         """`CustomFilter.filter` 返回 False 会让整个指令组被跳过。
 
         返回值语义是「这条消息我管不管」，不是「命中没有」。写成「命中返回
         False」时 `/爱农 战绩` 完全没反应。
         """
-        方法 = _方法节点("_MissFallbackFilter", "filter")
-        返回 = [
-            节点.value.value
-            for 节点 in ast.walk(方法)
-            if isinstance(节点, ast.Return) and isinstance(节点.value, ast.Constant)
+        method = _method_node("_MissFallbackFilter", "filter")
+        returned = [
+            node.value.value
+            for node in ast.walk(method)
+            if isinstance(node, ast.Return) and isinstance(node.value, ast.Constant)
         ]
-        assert 返回 and set(返回) == {True}, f"兜底 filter 里出现了 {返回}，必须只 return True"
+        assert returned and set(returned) == {True}, (
+            f"兜底 filter 里出现了 {returned}，必须只 return True"
+        )
         # 命中必须掐掉事件，否则消息照样漏给模型
-        assert "event.stop_event()" in ast.unparse(方法)
+        assert "event.stop_event()" in ast.unparse(method)
         # 必须先判「关不关我事」再动手，否则会掐掉别的插件的指令
-        assert "starts_with_group" in ast.unparse(方法)
+        assert "starts_with_group" in ast.unparse(method)
 
 
-class Test源码卫生:
+class TestSourceHygiene:
     """两类只在运行时才炸、本地又跑不到的写法。
 
     漏 f 前缀的字符串**语法完全合法**，只有用户看到字面量 `{名字}` 时才知道
@@ -406,108 +413,108 @@ class Test源码卫生:
     `UnboundLocalError`。
     """
 
-    def test_没有漏f前缀的字符串(self):
-        占位 = re.compile(r"\{[^{}\n]{1,40}\}")
-        漏 = [
-            (节点.lineno, hit.group(0))
-            for 节点 in ast.walk(树)
-            if isinstance(节点, ast.Constant) and isinstance(节点.value, str)
-            for hit in 占位.finditer(节点.value)
+    def test_no_missing_f_prefix(self):
+        placeholder = re.compile(r"\{[^{}\n]{1,40}\}")
+        leaks = [
+            (node.lineno, hit.group(0))
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            for hit in placeholder.finditer(node.value)
         ]
-        assert not 漏, f"这些字符串里的占位符不会被替换（漏了 f 前缀）：{漏}"
+        assert not leaks, f"这些字符串里的占位符不会被替换（漏了 f 前缀）：{leaks}"
 
-    def test_except里不读try体内才绑定的变量(self):
-        问题 = []
-        for 函数 in [
-            节点
-            for 节点 in ast.walk(树)
-            if isinstance(节点, (ast.FunctionDef, ast.AsyncFunctionDef))
+    def test_except_does_not_read_try_bound_vars(self):
+        problems = []
+        for func in [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]:
-            for 函数名, 行号, 名字 in _未绑定读取(函数):
-                问题.append(f"{函数名} 第{行号}行 except 里读了 {sorted(名字)}")
-        assert not 问题, "\n".join(问题)
+            for func_name, lineno, names in _unbound_reads(func):
+                problems.append(f"{func_name} 第{lineno}行 except 里读了 {sorted(names)}")
+        assert not problems, "\n".join(problems)
 
 
-def _绑定的(节点们: list[ast.AST]) -> set[str]:
-    出: set[str] = set()
-    for 节点 in 节点们:
-        for 子 in ast.walk(节点):
-            if isinstance(子, ast.Name) and isinstance(子.ctx, ast.Store):
-                出.add(子.id)
-            if isinstance(子, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                出.add(子.name)
-            if isinstance(子, ast.ExceptHandler) and 子.name:
-                出.add(子.name)
-    return 出
+def _bound_names(nodes: list[ast.AST]) -> set[str]:
+    out: set[str] = set()
+    for node in nodes:
+        for child in ast.walk(node):
+            if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+                out.add(child.id)
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out.add(child.name)
+            if isinstance(child, ast.ExceptHandler) and child.name:
+                out.add(child.name)
+    return out
 
 
-def _未绑定读取(函数: ast.AsyncFunctionDef | ast.FunctionDef) -> list[tuple[str, int, set]]:
+def _unbound_reads(func: ast.AsyncFunctionDef | ast.FunctionDef) -> list[tuple[str, int, set]]:
     """找出 `except` 里读了「同一个 try 体内才绑定」的变量的地方。"""
-    报告: list[tuple[str, int, set]] = []
-    已绑 = {参数.arg for 参数 in 函数.args.args}
+    report: list[tuple[str, int, set]] = []
+    bound = {arg.arg for arg in func.args.args}
 
-    def 扫(节点们: list[ast.stmt]) -> None:
-        for 节点 in 节点们:
-            if isinstance(节点, ast.Try):
-                体内 = _绑定的(节点.body)
-                for 处理 in 节点.handlers:
-                    读到 = {
-                        子.id
-                        for 子 in ast.walk(处理)
-                        if isinstance(子, ast.Name) and isinstance(子.ctx, ast.Load)
+    def scan(nodes: list[ast.stmt]) -> None:
+        for node in nodes:
+            if isinstance(node, ast.Try):
+                in_body = _bound_names(node.body)
+                for handler in node.handlers:
+                    read = {
+                        child.id
+                        for child in ast.walk(handler)
+                        if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load)
                     }
-                    可疑 = (读到 & 体内) - 已绑
-                    if 可疑:
-                        报告.append((函数.name, 节点.lineno, 可疑))
-                扫(节点.body)
-                for 处理 in 节点.handlers:
-                    扫(处理.body)
-                    已绑.update(_绑定的(处理.body))
-                扫(节点.orelse)
-                扫(节点.finalbody)
-                已绑.update(体内)
-            elif hasattr(节点, "body") and isinstance(节点.body, list):
-                已绑.update(_绑定的([节点]))
-                扫(节点.body)
+                    suspect = (read & in_body) - bound
+                    if suspect:
+                        report.append((func.name, node.lineno, suspect))
+                scan(node.body)
+                for handler in node.handlers:
+                    scan(handler.body)
+                    bound.update(_bound_names(handler.body))
+                scan(node.orelse)
+                scan(node.finalbody)
+                bound.update(in_body)
+            elif hasattr(node, "body") and isinstance(node.body, list):
+                bound.update(_bound_names([node]))
+                scan(node.body)
 
-    扫(函数.body)
-    return 报告
+    scan(func.body)
+    return report
 
 
-class Test审核合规:
+class TestMarketplaceRules:
     """市场审核的硬要求：数据目录必须是 `plugin_data/<plugin_name>`。"""
 
-    def test_数据目录用插件名(self):
-        assert "StarTools.get_data_dir(_PLUGIN_NAME)" in 源码
-        assert '_PLUGIN_NAME = "astrbot_plugin_ainong"' in 源码
-        assert '"plugin_data" / "ainong"' not in 源码
+    def test_data_dir_uses_plugin_name(self):
+        assert "StarTools.get_data_dir(_PLUGIN_NAME)" in source
+        assert '_PLUGIN_NAME = "astrbot_plugin_ainong"' in source
+        assert '"plugin_data" / "ainong"' not in source
 
-    def test_旧目录会被迁移(self):
-        assert "_migrate_legacy_credentials(directory)" in 源码
-        assert '_LEGACY_DATA_DIR = "ainong"' in 源码
+    def test_legacy_dir_migrated(self):
+        assert "_migrate_legacy_credentials(directory)" in source
+        assert '_LEGACY_DATA_DIR = "ainong"' in source
 
 
-class Test空指令给帮助:
+class TestBareCommandHelp:
     """只发 `/爱农` 时回帮助，别甩框架的「参数不足」。
 
     2026-10-29 实测（爱瓦）：`/爱瓦 @某人` 落到框架那层，回的是「参数不足」
     加全部子命令和各自的 docstring——一大段内部说明，用户还是不知道能发什么。
     """
 
-    def test_只发组名算空指令(self):
+    def test_bare_group_is_bare_command(self):
         from ainong.fallback import is_bare_command
 
-        for 消息 in ("/爱农", "爱农", "/爱农   ", "爱农 "):
-            assert is_bare_command(消息, "爱农"), 消息
+        for message in ("/爱农", "爱农", "/爱农   ", "爱农 "):
+            assert is_bare_command(message, "爱农"), message
 
-    def test_带参数或别人的消息不算(self):
+    def test_with_arg_or_foreign_not_bare(self):
         from ainong.fallback import is_bare_command
 
-        for 消息 in ("/爱农 战绩", "爱农战绩", "/爱瓦 状态", "今天天气不错", ""):
-            assert not is_bare_command(消息, "爱农"), 消息
+        for message in ("/爱农 战绩", "爱农战绩", "/爱瓦 状态", "今天天气不错", ""):
+            assert not is_bare_command(message, "爱农"), message
 
-    def test_过滤器回帮助而不是落空提示(self):
-        体 = 源码[源码.index("class _MissFallbackFilter") :]
-        体 = 体[: 体.index("class Main(")]
-        assert "is_bare_command(" in 体
-        assert "_HELP_TEXT" in 体, "空指令要回帮助，不能只说「不是子命令」"
+    def test_filter_returns_help_not_miss_hint(self):
+        body = source[source.index("class _MissFallbackFilter") :]
+        body = body[: body.index("class Main(")]
+        assert "is_bare_command(" in body
+        assert "_HELP_TEXT" in body, "空指令要回帮助，不能只说「不是子命令」"
