@@ -33,7 +33,7 @@ from .ainong.fallback import (
     starts_with_group,
 )
 from .ainong.pk import find_opponent
-from .ainong.prompts import PK提示, 开一局提示, 锐评提示
+from .ainong.prompts import match_prompt, pk_prompt, review_prompt
 from .ainong.stats import 占优项数, 对比文本, 对比要点, 抽对局结果
 from .ainong.storage import CredentialStore, clean_nickname
 
@@ -206,14 +206,14 @@ class Main(Star):
     @爱农.command("绑定微信", alias={"绑定"})
     async def 绑定微信(self, event: AstrMessageEvent):
         """扫码绑定王者营地账号，走微信授权。"""
-        async for 结果 in self._绑定(event, 平台="微信"):
-            yield 结果
+        async for outcome in self._绑定(event, 平台="微信"):
+            yield outcome
 
     @爱农.command("绑定QQ", alias={"绑定qq"})
     async def 绑定QQ(self, event: AstrMessageEvent):
         """扫码绑定王者营地账号，走 QQ 授权。需要浏览器侧车。"""
-        async for 结果 in self._绑定(event, 平台="QQ"):
-            yield 结果
+        async for outcome in self._绑定(event, 平台="QQ"):
+            yield outcome
 
     async def _绑定(self, event: AstrMessageEvent, 平台: str):
         """两种授权的公共流程。差异只在出码与等待，各自在下面分支。"""
@@ -393,8 +393,8 @@ class Main(Star):
 
     async def _通知图片(self, 用户: str, 图片: str, text: str) -> None:
         """推一张新二维码。QQ 的码两分钟就过期，换码必须真的发出去。"""
-        结果 = MessageEventResult().message(text).base64_image(图片)
-        await self._发消息(用户, 结果)
+        outcome = MessageEventResult().message(text).base64_image(图片)
+        await self._发消息(用户, outcome)
 
     async def _发消息(self, 用户: str, 消息: Any) -> None:
         """按可靠性依次尝试被动回复与主动发送，见 `_通知` 的说明。"""
@@ -542,9 +542,9 @@ class Main(Star):
     @爱农.command("锐评")
     async def 锐评(self, event: AstrMessageEvent):
         """让模型基于近期战绩给一段评价。"""
-        数据, 统计 = await self._读战绩(event.get_sender_id())
+        data, 统计 = await self._读战绩(event.get_sender_id())
         if 统计 is None:
-            yield event.plain_result(数据)
+            yield event.plain_result(data)
             return
 
         try:
@@ -554,10 +554,10 @@ class Main(Star):
             return
 
         try:
-            结果 = await self.context.tool_loop_agent(
+            outcome = await self.context.tool_loop_agent(
                 event=event,
                 chat_provider_id=提供方,
-                prompt=锐评提示(数据),
+                prompt=review_prompt(data),
                 max_steps=8,
             )
         except Exception as exc:
@@ -565,7 +565,7 @@ class Main(Star):
             yield event.plain_result(f"调用模型失败：{exc}")
             return
 
-        yield event.plain_result(结果.completion_text or "模型没有返回内容。")
+        yield event.plain_result(outcome.completion_text or "模型没有返回内容。")
 
     @爱农.command("开一局", alias={"开一局排位"})
     async def 开一局(self, event: AstrMessageEvent):
@@ -580,9 +580,9 @@ class Main(Star):
             yield event.plain_result("还没绑定，先发 /爱农 绑定微信 或 绑定QQ。")
             return
 
-        数据, 统计 = await self._读战绩与统计(记录, 标签=用户)
+        data, 统计 = await self._读战绩与统计(记录, 标签=用户)
         if 统计 is None:
-            yield event.plain_result(数据)
+            yield event.plain_result(data)
             return
 
         try:
@@ -592,10 +592,10 @@ class Main(Star):
             return
 
         try:
-            结果 = await self.context.tool_loop_agent(
+            outcome = await self.context.tool_loop_agent(
                 event=event,
                 chat_provider_id=提供方,
-                prompt=开一局提示(数据, 抽对局结果(统计)),
+                prompt=match_prompt(data, 抽对局结果(统计)),
                 max_steps=8,
             )
         except Exception as exc:
@@ -603,7 +603,7 @@ class Main(Star):
             yield event.plain_result(f"调用模型失败：{exc}")
             return
 
-        yield event.plain_result(结果.completion_text or "模型没有返回内容。")
+        yield event.plain_result(outcome.completion_text or "模型没有返回内容。")
 
     @爱农.command("PK", alias={"pk", "对战"})
     async def PK(self, event: AstrMessageEvent, 目标: GreedyStr):
@@ -688,7 +688,7 @@ class Main(Star):
         # 逐项对比在这里**算死**再交给模型解说。让模型自己比，它最省事的答案
         # 就是「各有千秋」——线上实测真出过 83 对 87 这种看不出输赢的分。
         要点 = 对比要点(自己名, 自己统计, 对手名, 对手统计)
-        提示 = PK提示(
+        提示 = pk_prompt(
             自己名,
             对手名,
             对比文本(要点, 自己名, 对手名),
@@ -698,7 +698,7 @@ class Main(Star):
         )
 
         try:
-            结果 = await self.context.tool_loop_agent(
+            outcome = await self.context.tool_loop_agent(
                 event=event,
                 chat_provider_id=提供方,
                 prompt=提示,
@@ -711,7 +711,7 @@ class Main(Star):
             )
             return
 
-        yield event.plain_result(结果.completion_text or "模型没有返回内容。")
+        yield event.plain_result(outcome.completion_text or "模型没有返回内容。")
 
     @staticmethod
     def _显示名(candidate: str, 兜底: str) -> str:

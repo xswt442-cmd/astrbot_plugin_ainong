@@ -11,23 +11,30 @@
 
 from __future__ import annotations
 
-from ainong.prompts import PK提示, 开一局提示, 推演声明, 称号前缀, 端水词, 锐评提示
+from ainong.prompts import (
+    FLUFF_WORDS,
+    SIMULATION_NOTICE,
+    TITLE_PREFIX,
+    match_prompt,
+    pk_prompt,
+    review_prompt,
+)
 
-数据 = "段位 至尊星耀V 3星 ｜ 近40场 27胜13负 ｜ 胜率 67.5%"
+data = "段位 至尊星耀V 3星 ｜ 近40场 27胜13负 ｜ 胜率 67.5%"
 
 _对比 = "胜率：asd占优（asd 67.5% / 老王 52.1%）\nKDA：asd占优（asd 3.0 / 老王 2.1）"
 _占优 = "asd 2 项、老王 0 项"
 
 
 class Test锐评提示:
-    提示 = 锐评提示(数据)
+    提示 = review_prompt(data)
 
     def test_带上数据(self):
-        assert 数据 in self.提示
+        assert data in self.提示
 
     def test_称号行有硬前缀(self):
-        assert 称号前缀 in self.提示, "称号必须固定以「你最近是个」开头"
-        assert 称号前缀 == "你最近是个"
+        assert TITLE_PREFIX in self.提示, "称号必须固定以「你最近是个」开头"
+        assert TITLE_PREFIX == "你最近是个"
 
     def test_四个小标题都在(self):
         for 段 in ("打得好：", "问题：", "建议："):
@@ -43,7 +50,7 @@ class Test锐评提示:
         assert "多注意意识" in self.提示, "要点名不许写这种没落到数据上的空话"
 
     def test_禁掉了端水词(self):
-        for 词 in 端水词:
+        for 词 in FLUFF_WORDS:
             assert 词 in self.提示, f"端水词「{词}」应该写进禁令里"
 
     def test_不许编数据里没有的东西(self):
@@ -55,7 +62,7 @@ class Test锐评提示:
 
 
 class TestPK提示:
-    提示 = PK提示("asd", "老王", _对比, _占优, 数据, "段位 永恒钻石I ｜ 近40场 20胜20负")
+    提示 = pk_prompt("asd", "老王", _对比, _占优, data, "段位 永恒钻石I ｜ 近40场 20胜20负")
 
     def test_两个人的名字与数据都在(self):
         assert "asd" in self.提示
@@ -110,7 +117,7 @@ class TestPK提示:
         assert "宁可少说一句，也不要编一句" in self.提示
 
     def test_禁掉了端水词(self):
-        for 词 in 端水词:
+        for 词 in FLUFF_WORDS:
             assert 词 in self.提示, f"端水词「{词}」应该写进禁令里"
 
     def test_不许两边都给好评(self):
@@ -125,10 +132,10 @@ class TestPK提示:
 
 
 class Test开一局提示:
-    提示 = 开一局提示(数据, "失败")
+    提示 = match_prompt(data, "失败")
 
     def test_带上数据(self):
-        assert 数据 in self.提示
+        assert data in self.提示
 
     def test_六个结构标签都在(self):
         for 段 in ("选人：", "经过：", "亮点：", "问题：", "复盘：", "结算："):
@@ -136,8 +143,8 @@ class Test开一局提示:
 
     def test_这是推演不是战绩(self):
         """用户看到一串 K/D/A 看不出真假，第一行那句话是唯一的提示。"""
-        assert self.提示.count(推演声明) >= 2, "推演声明要在骨架与硬要求里各出现一次"
-        assert f"第一行必须是「{推演声明}」" in self.提示
+        assert self.提示.count(SIMULATION_NOTICE) >= 2, "推演声明要在骨架与硬要求里各出现一次"
+        assert f"第一行必须是「{SIMULATION_NOTICE}」" in self.提示
         assert "不要复述数据原文" in self.提示
 
     def test_结果写进去且不许改(self):
@@ -145,7 +152,7 @@ class Test开一局提示:
         assert "必须原样写「失败」" in self.提示
 
     def test_胜利的情况也带进去(self):
-        assert "胜负已经定了：胜利" in 开一局提示(数据, "胜利")
+        assert "胜负已经定了：胜利" in match_prompt(data, "胜利")
 
     def test_选人限定在常用英雄里(self):
         assert "常用英雄" in self.提示
