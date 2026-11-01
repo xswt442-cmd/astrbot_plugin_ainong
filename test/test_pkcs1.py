@@ -21,20 +21,20 @@ from ainong.crypto.pkcs1 import (
 
 class TestParseEncodedBlock:
     def test_还原标准块得到明文(self):
-        明文 = b'{"userKey":"abc123"}'
-        assert parse_encoded_block(build_encoded_block(明文)) == 明文
+        plaintext = b'{"userKey":"abc123"}'
+        assert parse_encoded_block(build_encoded_block(plaintext)) == plaintext
 
     def test_明文含零字节不被截断(self):
-        明文 = b'{"a":"\x00\x00","userKey":"k"}'
-        assert parse_encoded_block(build_encoded_block(明文)) == 明文
+        plaintext = b'{"a":"\x00\x00","userKey":"k"}'
+        assert parse_encoded_block(build_encoded_block(plaintext)) == plaintext
 
     def test_空明文得到空字节串(self):
         assert parse_encoded_block(build_encoded_block(b"")) == b""
 
     def test_恰好等于块长度的明文可用(self):
         # 1024 位密钥的块是 128 字节，2 字节头 + 至少 8 填充 + 1 分隔 = 11 字节开销
-        明文 = b"y" * (128 - 11)
-        assert parse_encoded_block(build_encoded_block(明文)) == 明文
+        plaintext = b"y" * (128 - 11)
+        assert parse_encoded_block(build_encoded_block(plaintext)) == plaintext
 
     def test_块首字节非零时报错(self):
         with pytest.raises(ValueError):

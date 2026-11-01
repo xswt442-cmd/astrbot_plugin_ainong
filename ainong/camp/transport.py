@@ -134,10 +134,10 @@ class 营地传输:
             头["friendUserId"] = 目标营地ID
         return 头
 
-    def _加签(self, 明文: dict[str, Any]) -> str:
+    def _加签(self, plaintext: dict[str, Any]) -> str:
         """构造请求参数加密串。"""
         assert self._账号 is not None
-        紧凑 = json.dumps(明文, separators=(",", ":"))
+        紧凑 = json.dumps(plaintext, separators=(",", ":"))
         密钥 = normalize_key(self._账号["对称密钥"].encode("utf-8"))
         return base64.b64encode(xxtea_encrypt(紧凑.encode("utf-8"), 密钥)).decode("ascii")
 
@@ -205,8 +205,8 @@ class 营地传输:
         """
         import uuid
 
-        from .device import 构建设备载荷
-        from .rsa import 分块加密
+        from .device import build_device_payload
+        from .rsa import chunked_encrypt
 
         if (平台凭据 is None) == (微信授权码 is None):
             raise ValueError("必须提供平台凭据或微信授权码，且只能提供其中一个")
@@ -224,9 +224,9 @@ class 营地传输:
                 "payToken": 平台凭据.get("payToken", ""),
             }
 
-        设备载荷 = json.dumps(构建设备载荷(), separators=(",", ":"))
+        设备载荷 = json.dumps(build_device_payload(), separators=(",", ":"))
         随机数 = str(int(time.time() * 1000))
-        加密载荷 = base64.b64encode(分块加密(设备载荷.encode("utf-8"))).decode("ascii")
+        加密载荷 = base64.b64encode(chunked_encrypt(设备载荷.encode("utf-8"))).decode("ascii")
 
         表单 = {
             **客户端头,
@@ -257,16 +257,16 @@ class 营地传输:
             载荷 = json.loads(await 响应.text())
 
         self._检查业务码(载荷)
-        数据 = 载荷.get("data") or {}
-        if not 数据.get("userId") or not 数据.get("token"):
+        data = 载荷.get("data") or {}
+        if not data.get("userId") or not data.get("token"):
             raise RuntimeError("营地登录响应里没有账号信息")
 
         from .encode_res import 取出对称密钥
 
-        密钥 = 取出对称密钥(str(数据["encodeRes"]))
+        密钥 = 取出对称密钥(str(data["encodeRes"]))
         账号 = {
-            "营地ID": str(数据["userId"]),
-            "令牌": str(数据["token"]),
+            "营地ID": str(data["userId"]),
+            "令牌": str(data["token"]),
             "对称密钥": 密钥,
         }
         self.绑定账号(**账号)

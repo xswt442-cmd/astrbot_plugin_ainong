@@ -12,17 +12,17 @@ from __future__ import annotations
 
 __all__ = ["build_encoded_block", "parse_encoded_block", "strip_pkcs1_padding"]
 
-_头 = b"\x00\x01"
-_填充 = b"\xff"
-_分隔 = b"\x00"
+_HEADER = b"\x00\x01"
+_PADDING = b"\xff"
+_SEPARATOR = b"\x00"
 
 
-def build_encoded_block(明文: bytes, size: int = 128) -> bytes:
+def build_encoded_block(plaintext: bytes, size: int = 128) -> bytes:
     """构造 PKCS#1 v1.5 块。仅测试与构造样例用，不参与生产解码路径。"""
-    填充长度 = size - len(明文) - len(_头) - 1
-    if 填充长度 < 8:
+    pad_len = size - len(plaintext) - len(_HEADER) - 1
+    if pad_len < 8:
         raise ValueError(f"明文过长，{size} 字节块放不下")
-    return _头 + _填充 * 填充长度 + _分隔 + 明文
+    return _HEADER + _PADDING * pad_len + _SEPARATOR + plaintext
 
 
 def strip_pkcs1_padding(block: bytes) -> bytes:
@@ -32,17 +32,17 @@ def strip_pkcs1_padding(block: bytes) -> bytes:
     if block[0] != 0x00 or block[1] != 0x01:
         raise ValueError(f"块类型字节应为 0x00 0x01，实际 {block[0]:02x} {block[1]:02x}")
 
-    填充结束 = 2
-    while 填充结束 < len(block) and block[填充结束] == 0xFF:
-        填充结束 += 1
+    pad_end = 2
+    while pad_end < len(block) and block[pad_end] == 0xFF:
+        pad_end += 1
 
-    if 填充结束 < 10:
-        raise ValueError(f"填充少于 8 字节：{填充结束 - 2}")
+    if pad_end < 10:
+        raise ValueError(f"填充少于 8 字节：{pad_end - 2}")
 
-    if 填充结束 >= len(block) or block[填充结束] != 0x00:
+    if pad_end >= len(block) or block[pad_end] != 0x00:
         raise ValueError("填充之后缺少 0x00 分隔字节")
 
-    return block[填充结束 + 1 :]
+    return block[pad_end + 1 :]
 
 
 def parse_encoded_block(block: bytes) -> bytes:

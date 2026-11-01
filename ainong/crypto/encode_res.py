@@ -12,22 +12,22 @@ from .pkcs1 import strip_pkcs1_padding
 
 __all__ = ["extract_user_key"]
 
-_字段 = "userKey"
+_FIELD = "userKey"
 
 
 def extract_user_key(block: bytes) -> str:
     """从还原后的块中取出对称密钥。缺字段或格式不对时抛错。"""
-    明文 = strip_pkcs1_padding(block)
+    plaintext = strip_pkcs1_padding(block)
     try:
-        payload = json.loads(明文.decode("utf-8"))
+        payload = json.loads(plaintext.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"还原出的内容不是 JSON：{exc}") from exc
 
     if not isinstance(payload, dict):
         raise ValueError(f"还原出的内容不是对象：{type(payload).__name__}")
 
-    密钥 = payload.get(_字段)
+    密钥 = payload.get(_FIELD)
     if not 密钥:
-        raise ValueError(f"还原出的 JSON 缺少 {_字段} 字段")
+        raise ValueError(f"还原出的 JSON 缺少 {_FIELD} 字段")
 
     return str(密钥)

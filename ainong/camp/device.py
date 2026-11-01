@@ -11,24 +11,24 @@ import secrets
 import time
 from typing import Any
 
-__all__ = ["构建设备载荷"]
+__all__ = ["build_device_payload"]
 
 
-def 构建设备载荷() -> dict[str, Any]:
+def build_device_payload() -> dict[str, Any]:
     """构造一次登录用的设备指纹。
 
     设备 ID 每次登录新生成：营地不要求同一台设备的 ID 稳定，而复用同一个
     ID 会让多个用户的请求在营地侧看起来来自同一台设备。
     """
-    时间戳 = int(time.time() * 1000)
-    设备ID = secrets.token_hex(16)
+    timestamp = int(time.time() * 1000)
+    device_id = secrets.token_hex(16)
     return {
-        "timestamp": 时间戳,
-        "nonce": f":{secrets.token_hex(16)}:{时间戳}",
-        "cDeviceId": 设备ID,
-        "deviceid": 设备ID,
-        "cDeviceOaid": 设备ID,
-        "cDeviceImei": 设备ID[:15],
+        "timestamp": timestamp,
+        "nonce": f":{secrets.token_hex(16)}:{timestamp}",
+        "cDeviceId": device_id,
+        "deviceid": device_id,
+        "cDeviceOaid": device_id,
+        "cDeviceImei": device_id[:15],
         "cDeviceMac": "02:00:00:00:00:00",
         "wifi_mac": "02:00:00:00:00:00",
         "cDeviceType": "NAN-TG8",

@@ -18,11 +18,11 @@ import binascii
 import json
 
 from ..crypto.pkcs1 import strip_pkcs1_padding
-from .rsa import 载入公钥
+from .rsa import load_public_key
 
 __all__ = ["取出对称密钥"]
 
-_字段 = "userKey"
+_FIELD = "userKey"
 
 
 def 取出对称密钥(encodeRes: str) -> str:
@@ -35,8 +35,8 @@ def 取出对称密钥(encodeRes: str) -> str:
     except (binascii.Error, ValueError) as exc:
         raise ValueError(f"encodeRes 不是合法的 base64：{exc}") from exc
 
-    明文 = _按形态解出(原始)
-    return _从JSON取密钥(明文)
+    plaintext = _按形态解出(原始)
+    return _从JSON取密钥(plaintext)
 
 
 def _按形态解出(原始: bytes) -> bytes:
@@ -45,27 +45,27 @@ def _按形态解出(原始: bytes) -> bytes:
     if 候选[:1] == b"{":
         return 原始
 
-    公钥 = 载入公钥()
-    期望长度 = 公钥.key_size // 8
+    public_key = load_public_key()
+    期望长度 = public_key.key_size // 8
     if len(原始) != 期望长度:
         raise ValueError(f"既不是明文 JSON，长度 {len(原始)} 也不是 RSA 块长度 {期望长度}")
 
-    数字 = 公钥.public_numbers()
+    数字 = public_key.public_numbers()
     明文块 = pow(int.from_bytes(原始, "big"), 数字.e, 数字.n).to_bytes(期望长度, "big")
     return strip_pkcs1_padding(明文块)
 
 
-def _从JSON取密钥(明文: bytes) -> str:
+def _从JSON取密钥(plaintext: bytes) -> str:
     try:
-        载荷 = json.loads(明文.decode("utf-8"))
+        载荷 = json.loads(plaintext.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"还原出的内容不是 JSON：{exc}") from exc
 
     if not isinstance(载荷, dict):
         raise ValueError(f"还原出的内容不是对象：{type(载荷).__name__}")
 
-    密钥 = 载荷.get(_字段)
+    密钥 = 载荷.get(_FIELD)
     if not 密钥:
-        raise ValueError(f"还原出的 JSON 缺少 {_字段} 字段")
+        raise ValueError(f"还原出的 JSON 缺少 {_FIELD} 字段")
 
     return str(密钥)

@@ -37,11 +37,11 @@ def _密文形态(user_key: str = "the-user-key", 密钥=None) -> tuple[str, rsa
     客户端拿公钥指数 e 做逆运算还原。
     """
     私钥 = 密钥 or _测试私钥
-    明文 = json.dumps({"userKey": user_key}).encode("utf-8")
+    plaintext = json.dumps({"userKey": user_key}).encode("utf-8")
     私钥数 = 私钥.private_numbers()
     块长 = 私钥.key_size // 8
-    填充 = b"\xff" * (块长 - len(明文) - 3)
-    块 = b"\x00\x01" + 填充 + b"\x00" + 明文
+    填充 = b"\xff" * (块长 - len(plaintext) - 3)
+    块 = b"\x00\x01" + 填充 + b"\x00" + plaintext
 
     数字 = int.from_bytes(块, "big")
     if 数字 >= 私钥数.public_numbers.n:
@@ -63,7 +63,7 @@ class Test明文形态:
 class Test密文形态:
     def test_解出userKey(self, monkeypatch):
         密文, 私钥 = _密文形态("from-rsa")
-        monkeypatch.setattr("ainong.camp.encode_res.载入公钥", lambda: 私钥.public_key())
+        monkeypatch.setattr("ainong.camp.encode_res.load_public_key", lambda: 私钥.public_key())
         assert 取出对称密钥(密文) == "from-rsa"
 
     def test_密文形态长度正确(self):
