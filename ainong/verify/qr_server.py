@@ -15,32 +15,32 @@ import threading
 import time
 from pathlib import Path
 
-_轮询秒 = 10
+_POLL_SECONDS = 10
 
 
-def 启动(二维码路径: str, 端口: int = 8765) -> tuple[socketserver.TCPServer, str]:
+def start_qr_server(qr_path: str, port: int = 8765) -> tuple[socketserver.TCPServer, str]:
     """起一个只提供二维码的服务，返回 (服务实例, 访问地址)。"""
-    路径 = Path(二维码路径)
+    path = Path(qr_path)
 
-    class 处理器(http.server.BaseHTTPRequestHandler):
+    class handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             # 页面用时间戳做查询参数绕缓存，所以只看路径不看查询串。
-            路径部分 = self.path.split("?", 1)[0]
-            if 路径部分 == "/qr.png":
+            path_part = self.path.split("?", 1)[0]
+            if path_part == "/qr.png":
                 try:
-                    数据 = 路径.read_bytes()
+                    data = path.read_bytes()
                 except OSError:
                     self.send_error(404, "二维码尚未生成")
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(数据)))
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(数据)
+                self.wfile.write(data)
                 return
 
-            页面 = (
+            page_html = (
                 "<!doctype html><meta charset=utf-8>"
                 "<title>爱农 扫码</title>"
                 "<style>body{margin:0;background:#111;color:#eee;"
@@ -59,38 +59,38 @@ def 启动(二维码路径: str, 端口: int = 8765) -> tuple[socketserver.TCPSe
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(页面)))
+            self.send_header("Content-Length", str(len(page_html)))
             self.end_headers()
-            self.wfile.write(页面)
+            self.wfile.write(page_html)
 
         def log_message(self, *args: object) -> None:
             pass
 
-    服务 = socketserver.TCPServer(("127.0.0.1", 端口), 处理器)
-    线程 = threading.Thread(target=服务.serve_forever, daemon=True)
-    线程.start()
-    return 服务, f"http://127.0.0.1:{端口}"
+    server = socketserver.TCPServer(("127.0.0.1", port), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, f"http://127.0.0.1:{port}"
 
 
-def 开浏览器(地址: str) -> None:
+def open_browser(address: str) -> None:
     import webbrowser
 
-    webbrowser.open(地址)
+    webbrowser.open(address)
 
 
 if __name__ == "__main__":
     import sys
 
-    路径 = sys.argv[1] if len(sys.argv) > 1 else "ainong_qq_qr.png"
-    端口 = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
+    path = sys.argv[1] if len(sys.argv) > 1 else "ainong_qq_qr.png"
+    port = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
 
-    实例, 地址 = 启动(路径, 端口)
-    print(f"扫码页面：{地址}")
-    print(f"二维码来源：{路径}")
+    instance, address = start_qr_server(path, port)
+    print(f"扫码页面：{address}")
+    print(f"二维码来源：{path}")
     print("Ctrl-C 结束")
-    开浏览器(地址)
+    open_browser(address)
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
-        实例.shutdown()
+        instance.shutdown()
