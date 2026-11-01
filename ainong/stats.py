@@ -13,174 +13,178 @@ import re
 from typing import Any
 
 __all__ = [
-    "拉英雄表",
-    "映射英雄名",
-    "统计战绩",
-    "汇总文本",
-    "走势文本",
-    "对比要点",
-    "对比文本",
-    "占优项数",
-    "抽对局结果",
+    "fetch_hero_table",
+    "map_hero_names",
+    "summarize",
+    "summary_text",
+    "streak_text",
+    "contrast_points",
+    "contrast_text",
+    "advantage_count",
+    "draw_outcome",
 ]
 
-_英雄表地址 = "https://pvp.qq.com/web201605/js/herolist.json"
+_HERO_LIST_URL = "https://pvp.qq.com/web201605/js/herolist.json"
 
-_常用英雄上限 = 5
-_保留一位小数 = 1
+_TOP_HEROES = 5
+_ONE_DECIMAL = 1
 
-_英雄表缓存: dict[int, str] | None = None
+_hero_table_cache: dict[int, str] | None = None
 
 
-async def 拉英雄表() -> dict[int, str]:
+async def fetch_hero_table() -> dict[int, str]:
     """取官方英雄编号到中文名的对照表。
 
     战绩接口只给英雄编号不给名字，模型看到数字没法判断，所以要映射。
     这张表是公开静态资源，取一次缓存在进程内。
     """
-    global _英雄表缓存
-    if _英雄表缓存 is not None:
-        return _英雄表缓存
+    global _hero_table_cache
+    if _hero_table_cache is not None:
+        return _hero_table_cache
 
     import aiohttp
 
     from .log import log_msg
 
     try:
-        async with aiohttp.ClientSession() as 会话:
-            async with 会话.get(_英雄表地址) as 响应:
-                响应.raise_for_status()
-                条目 = json.loads(await 响应.text())
+        async with aiohttp.ClientSession() as session:
+            async with session.get(_HERO_LIST_URL) as response:
+                response.raise_for_status()
+                entries = json.loads(await response.text())
     except Exception as exc:  # noqa: BLE001 - 拿不到就用编号，不影响查战绩
         # 以前这里是裸 `return {}`，失败完全静默。审核把「静默请求未声明的域名」
         # 视为隐藏网络访问，所以至少留一条 warning。
         log_msg("warning", f"英雄名对照表拉取失败，退回显示编号：{type(exc).__name__}: {exc}")
         return {}
 
-    _英雄表缓存 = {int(项["ename"]): str(项["cname"]) for 项 in 条目 if "ename" in 项}
-    return _英雄表缓存
+    _hero_table_cache = {
+        int(item["ename"]): str(item["cname"]) for item in entries if "ename" in item
+    }
+    return _hero_table_cache
 
 
-def 映射英雄名(场次: list[dict[str, Any]], 表: dict[int, str] | None = None) -> list[dict]:
+def map_hero_names(
+    matches: list[dict[str, Any]], table: dict[int, str] | None = None
+) -> list[dict]:
     """给场次补上英雄名。查不到时保持原样，编号仍然可用。"""
-    表 = 表 or {}
-    结果 = []
-    for 场 in 场次:
-        新场 = dict(场)
-        if not 新场.get("heroName"):
-            名 = 表.get(int(新场["heroId"])) if 新场.get("heroId") else None
-            if 名:
-                新场["heroName"] = 名
-        结果.append(新场)
-    return 结果
+    table = table or {}
+    result = []
+    for match in matches:
+        enriched = dict(match)
+        if not enriched.get("heroName"):
+            name = table.get(int(enriched["heroId"])) if enriched.get("heroId") else None
+            if name:
+                enriched["heroName"] = name
+        result.append(enriched)
+    return result
 
 
-def _胜(场: dict[str, Any]) -> bool:
+def _is_win(match: dict[str, Any]) -> bool:
     """接口里 gameresult 为1 是胜、2 是负。
 
     这个取值由真实响应统计确认：星耀段位 20 胜 10 负的账号，两者交叉后
     gameresult 稳定分成 20 与 10 两组，与段位相符。
     """
-    return str(场.get("gameresult", "")) == "1"
+    return str(match.get("gameresult", "")) == "1"
 
 
-def _英雄名(场: dict[str, Any]) -> str:
+def _hero_name(match: dict[str, Any]) -> str:
     """接口不返回英雄名，只有编号。这里用编号占位。"""
-    名 = 场.get("heroName")
-    if 名:
-        return str(名)
-    编号 = 场.get("heroId")
-    return str(编号) if 编号 else "未知"
+    name = match.get("heroName")
+    if name:
+        return str(name)
+    hero_id = match.get("heroId")
+    return str(hero_id) if hero_id else "未知"
 
 
-def _平均(场次: list[dict[str, Any]], 键: str) -> float:
-    if not 场次:
+def _mean(matches: list[dict[str, Any]], key: str) -> float:
+    if not matches:
         return 0.0
-    return sum(float(场.get(键, 0) or 0) for 场 in 场次) / len(场次)
+    return sum(float(match.get(key, 0) or 0) for match in matches) / len(matches)
 
 
-def _取整(值: float) -> float:
-    return round(值, _保留一位小数)
+def _round1(value: float) -> float:
+    return round(value, _ONE_DECIMAL)
 
 
-def _分布(场次: list[dict[str, Any]], 取键) -> list[tuple[str, int]]:
+def _distribution(matches: list[dict[str, Any]], key_of) -> list[tuple[str, int]]:
     """按取键统计场次，降序返回 (名字, 场次数)。"""
-    计数: dict[str, int] = {}
-    for 场 in 场次:
-        键 = str(取键(场))
-        计数[键] = 计数.get(键, 0) + 1
-    return sorted(计数.items(), key=lambda kv: -kv[1])
+    counts: dict[str, int] = {}
+    for match in matches:
+        key = str(key_of(match))
+        counts[key] = counts.get(key, 0) + 1
+    return sorted(counts.items(), key=lambda kv: -kv[1])
 
 
-def _可选数(场: dict[str, Any], *键名: str) -> float | None:
+def _optional_number(match: dict[str, Any], *keys: str) -> float | None:
     """按候选键名依次取一个数，全都没有时返回 None。
 
     同一份数据在不同接口版本里键名不一致（`mvp` / `mvpcnt`、`gold` / `coin`），
     按候选列表试比写死一个稳。取不到就还 None——上层据此决定这一项显不显示，
     而不是拿 0 冒充「这项数据是 0」。
     """
-    for 键 in 键名:
-        值 = 场.get(键)
-        if 值 is None or 值 == "":
+    for key in keys:
+        value = match.get(key)
+        if value is None or value == "":
             continue
         try:
-            return float(值)
+            return float(value)
         except (TypeError, ValueError):
             continue
     return None
 
 
-def _巅峰分(场次: list[dict[str, Any]]) -> float | None:
+def _peak_score(matches: list[dict[str, Any]]) -> float | None:
     """最新一个「有效」的巅峰分，没有巅峰赛场次时返回 None。
 
     列表接口每场都带 `newMasterMatchScore`，没打过巅峰赛的号全是 1200（巅峰赛
     初始分）。照着直接显示，等于告诉模型「这人巅峰 1200」，而事实是他没打过。
     """
-    巅峰场 = [场 for 场 in 场次 if "巅峰" in str(场.get("mapName") or "")]
-    if not 巅峰场:
+    peak_matches = [match for match in matches if "巅峰" in str(match.get("mapName") or "")]
+    if not peak_matches:
         return None
-    值 = _最新有值(巅峰场, "newMasterMatchScore", "masterMatchScore")
-    if 值 is None or 值 == _巅峰赛初始分:
+    value = _latest_value(peak_matches, "newMasterMatchScore", "masterMatchScore")
+    if value is None or value == _PEAK_INITIAL_SCORE:
         return None
-    return 值
+    return value
 
 
-def _走势(场次: list[dict[str, Any]], 场数: int = 10) -> list[bool]:
+def _recent_form(matches: list[dict[str, Any]], limit: int = 10) -> list[bool]:
     """最近 N 场的胜负，最新在前。"""
-    return [_胜(场) for 场 in 场次[:场数]]
+    return [_is_win(match) for match in matches[:limit]]
 
 
-def 走势文本(序列: list[bool]) -> str:
+def streak_text(seq: list[bool]) -> str:
     """胜负序列折成一行字，如「胜胜负负胜」。"""
-    return "".join("胜" if 胜 else "负" for 胜 in 序列)
+    return "".join("胜" if win else "负" for win in seq)
 
 
-def _最长连胜(场次: list[dict[str, Any]]) -> int:
-    最长 = 当前 = 0
-    for 场 in 场次:
-        if _胜(场):
-            当前 += 1
-            最长 = max(最长, 当前)
+def _longest_win_streak(matches: list[dict[str, Any]]) -> int:
+    longest = current = 0
+    for match in matches:
+        if _is_win(match):
+            current += 1
+            longest = max(longest, current)
         else:
-            当前 = 0
-    return 最长
+            current = 0
+    return longest
 
 
-def _最新有值(场次: list[dict[str, Any]], *键名: str) -> float | None:
+def _latest_value(matches: list[dict[str, Any]], *keys: str) -> float | None:
     """取最新一场里这几个键的值（场次是最新在前）。"""
-    for 场 in 场次:
-        值 = _可选数(场, *键名)
-        if 值 is not None:
-            return 值
+    for match in matches:
+        value = _optional_number(match, *keys)
+        if value is not None:
+            return value
     return None
 
 
 # 奖牌图标地址里就带着等级与职业，如 `…/evaluateV3/silver_archer.png`。
 # 这是实测出来的：40 场里金牌 12、银牌 18，职业词是 warrior/mage/assassin/archer/tank。
-_奖牌图 = re.compile(r"/(gold|silver|bronze)_([a-z]+)")
+_MEDAL_IMAGE = re.compile(r"/(gold|silver|bronze)_([a-z]+)")
 
-_奖牌等级 = {"gold": "金牌", "silver": "银牌", "bronze": "铜牌"}
-_职业名 = {
+_MEDAL_TIERS = {"gold": "金牌", "silver": "银牌", "bronze": "铜牌"}
+_ROLE_NAMES = {
     "warrior": "战士",
     "mage": "法师",
     "assassin": "刺客",
@@ -191,32 +195,32 @@ _职业名 = {
 }
 
 
-def _奖牌(场: dict[str, Any]) -> tuple[str, str] | None:
+def _medal(match: dict[str, Any]) -> tuple[str, str] | None:
     """从奖牌图地址里解出 (等级, 职业)。没有奖牌返回 None。"""
-    地址 = str(场.get("evaluateUrl") or 场.get("evaluateUrlV2") or "")
-    命中 = _奖牌图.search(地址)
-    if not 命中:
+    url = str(match.get("evaluateUrl") or match.get("evaluateUrlV2") or "")
+    hit = _MEDAL_IMAGE.search(url)
+    if not hit:
         return None
-    等级 = _奖牌等级.get(命中.group(1))
-    if not 等级:
+    tier = _MEDAL_TIERS.get(hit.group(1))
+    if not tier:
         return None
-    return 等级, _职业名.get(命中.group(2), 命中.group(2))
+    return tier, _ROLE_NAMES.get(hit.group(2), hit.group(2))
 
 
-def _标记数(场次: list[dict[str, Any]], 键名: str) -> int:
+def _count_flag(matches: list[dict[str, Any]], key: str) -> int:
     """数一数有多少场带这个 0/1 标记。"""
-    return sum(1 for 场 in 场次 if int(场.get(键名, 0) or 0))
+    return sum(1 for match in matches if int(match.get(key, 0) or 0))
 
 
 # 巅峰赛分数。列表接口每场都带 newMasterMatchScore，没打过巅峰赛的号全是 1200
 # （巅峰赛初始分），直接显示会把「没打过」说成「1200 分」。
-_巅峰赛初始分 = 1200.0
+_PEAK_INITIAL_SCORE = 1200.0
 
 
-def 统计战绩(场次: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize(matches: list[dict[str, Any]]) -> dict[str, Any]:
     """把一场次列表折成统计结论。"""
-    总数 = len(场次)
-    if 总数 == 0:
+    total = len(matches)
+    if total == 0:
         return {
             "总场次": 0,
             "胜场": 0,
@@ -245,180 +249,190 @@ def 统计战绩(场次: list[dict[str, Any]]) -> dict[str, Any]:
             "巅峰分": None,
         }
 
-    胜场数 = sum(1 for 场 in 场次 if _胜(场))
+    wins = sum(1 for match in matches if _is_win(match))
 
     # 场次按时间倒序（最新在前），所以当前连胜要从头数连续同结果的场。
-    连胜 = 0
-    for 场 in 场次:
-        if _胜(场):
-            连胜 += 1
+    streak = 0
+    for match in matches:
+        if _is_win(match):
+            streak += 1
         else:
             break
-    连败 = 0
-    for 场 in 场次:
-        if not _胜(场):
-            连败 += 1
+    losing_streak = 0
+    for match in matches:
+        if not _is_win(match):
+            losing_streak += 1
         else:
             break
 
-    英雄分组: dict[str, list[dict[str, Any]]] = {}
-    for 场 in 场次:
-        英雄分组.setdefault(_英雄名(场), []).append(场)
+    hero_groups: dict[str, list[dict[str, Any]]] = {}
+    for match in matches:
+        hero_groups.setdefault(_hero_name(match), []).append(match)
 
-    英雄统计 = sorted(
+    hero_stats = sorted(
         (
             (
-                名,
-                len(组),
-                _取整(sum(1 for 场 in 组 if _胜(场)) / len(组) * 100),
+                name,
+                len(group),
+                _round1(sum(1 for match in group if _is_win(match)) / len(group) * 100),
             )
-            for 名, 组 in 英雄分组.items()
+            for name, group in hero_groups.items()
         ),
         key=lambda x: -x[1],
     )
 
     # 场均 KDA 与各项均值。死亡为 0 时按击杀+助攻计，不写成无穷大——
     # 文本里出现「inf」比数字不好看，语义上也是「没死过，KDA 拉满」。
-    击杀 = _平均(场次, "killcnt")
-    死亡 = _平均(场次, "deadcnt")
-    助攻 = _平均(场次, "assistcnt")
-    kda = (击杀 + 助攻) / 死亡 if 死亡 else 击杀 + 助攻
+    kills = _mean(matches, "killcnt")
+    deaths = _mean(matches, "deadcnt")
+    assists = _mean(matches, "assistcnt")
+    kda = (kills + assists) / deaths if deaths else kills + assists
 
-    平均时长分 = _平均(场次, "usedTime") / 60
+    avg_minutes = _mean(matches, "usedTime") / 60
 
-    走势 = _走势(场次)
-    mvp次数 = _标记数(场次, "mvpcnt")
+    form = _recent_form(matches)
+    mvp_count = _count_flag(matches, "mvpcnt")
 
     # 奖牌：等级计数 + 拿奖最多的职业。
-    奖牌计数: dict[str, int] = {}
-    职业计数: dict[str, int] = {}
-    for 场 in 场次:
-        结果 = _奖牌(场)
-        if 结果 is None:
+    medal_counts: dict[str, int] = {}
+    role_counts: dict[str, int] = {}
+    for match in matches:
+        outcome = _medal(match)
+        if outcome is None:
             continue
-        奖牌计数[结果[0]] = 奖牌计数.get(结果[0], 0) + 1
-        职业计数[结果[1]] = 职业计数.get(结果[1], 0) + 1
+        medal_counts[outcome[0]] = medal_counts.get(outcome[0], 0) + 1
+        role_counts[outcome[1]] = role_counts.get(outcome[1], 0) + 1
 
     return {
-        "总场次": 总数,
-        "胜场": 胜场数,
-        "负场": 总数 - 胜场数,
-        "胜率": _取整(胜场数 / 总数 * 100),
-        "平均击杀": _取整(击杀),
-        "平均死亡": _取整(死亡),
-        "平均助攻": _取整(助攻),
-        "KDA": _取整(kda),
-        "mvp次数": mvp次数,
+        "总场次": total,
+        "胜场": wins,
+        "负场": total - wins,
+        "胜率": _round1(wins / total * 100),
+        "平均击杀": _round1(kills),
+        "平均死亡": _round1(deaths),
+        "平均助攻": _round1(assists),
+        "KDA": _round1(kda),
+        "mvp次数": mvp_count,
         # 败方 MVP 就是 SVP，字段是 losemvp。别按名字猜成 svp。
-        "svp次数": _标记数(场次, "losemvp"),
-        "平均评分": _取整(_平均(场次, "gradeGame")),
-        "平均时长分钟": _取整(平均时长分),
-        "模式分布": _分布(场次, lambda 场: 场.get("mapName", "")),
-        "常用英雄": 英雄统计[:_常用英雄上限],
-        "当前连胜": 连胜,
-        "当前连败": 连败,
-        "最长连胜": _最长连胜(场次),
-        "最近走势": 走势,
-        "走势文本": 走势文本(走势),
-        "奖牌": 奖牌计数,
-        "奖牌位置": sorted(职业计数.items(), key=lambda kv: -kv[1]),
+        "svp次数": _count_flag(matches, "losemvp"),
+        "平均评分": _round1(_mean(matches, "gradeGame")),
+        "平均时长分钟": _round1(avg_minutes),
+        "模式分布": _distribution(matches, lambda match: match.get("mapName", "")),
+        "常用英雄": hero_stats[:_TOP_HEROES],
+        "当前连胜": streak,
+        "当前连败": losing_streak,
+        "最长连胜": _longest_win_streak(matches),
+        "最近走势": form,
+        "走势文本": streak_text(form),
+        "奖牌": medal_counts,
+        "奖牌位置": sorted(role_counts.items(), key=lambda kv: -kv[1]),
         "高光": {
-            "一血": _标记数(场次, "firstBlood"),
-            "超神": _标记数(场次, "godLikeCnt"),
-            "三杀": _标记数(场次, "hero1TripleKillCnt"),
-            "四杀": _标记数(场次, "hero1UltraKillCnt"),
+            "一血": _count_flag(matches, "firstBlood"),
+            "超神": _count_flag(matches, "godLikeCnt"),
+            "三杀": _count_flag(matches, "hero1TripleKillCnt"),
+            "四杀": _count_flag(matches, "hero1UltraKillCnt"),
         },
-        "局内评价": [(名, 数) for 名, 数 in _分布(场次, lambda 场: 场.get("desc") or "") if 名],
+        "局内评价": [
+            (name, count)
+            for name, count in _distribution(matches, lambda match: match.get("desc") or "")
+            if name
+        ],
         # 段位星数只看最新一场（场次倒序），比拿全期平均更贴近「现在」。
-        "星数": _最新有值(场次, "stars"),
-        "巅峰分": _巅峰分(场次),
+        "星数": _latest_value(matches, "stars"),
+        "巅峰分": _peak_score(matches),
     }
 
 
-def 汇总文本(统计: dict[str, Any], *, 段位: str = "", 巅峰分: str = "") -> str:
+def summary_text(summary: dict[str, Any], *, tier_label: str = "", peak: str = "") -> str:
     """把统计折成给模型读的紧凑文本。
 
     带不出值的维度直接不出现——营地接口各版本字段不一致，缺字段时宁可不写，
     也不要拿 0 充数让模型以为「这项是 0」。
     """
-    if not 统计["总场次"]:
+    if not summary["总场次"]:
         return "这个角色还没有可查的近期战绩。"
 
-    行 = []
+    lines = []
 
-    段 = 段位 or "未定级"
-    if 统计.get("星数"):
-        段 += f" {int(统计['星数'])}星"
-    头部 = [f"段位 {段}"]
-    分 = 巅峰分 or (f"{int(统计['巅峰分'])}" if 统计.get("巅峰分") else "")
-    if 分:
-        头部.append(f"巅峰分 {分}")
-    头部.append(f"近{统计['总场次']}场 {统计['胜场']}胜{统计['负场']}负")
-    头部.append(f"胜率 {统计['胜率']}%")
-    行.append(" ｜ ".join(头部))
+    segment = tier_label or "未定级"
+    if summary.get("星数"):
+        segment += f" {int(summary['星数'])}星"
+    header = [f"段位 {segment}"]
+    peak_text = peak or (f"{int(summary['巅峰分'])}" if summary.get("巅峰分") else "")
+    if peak_text:
+        header.append(f"巅峰分 {peak_text}")
+    header.append(f"近{summary['总场次']}场 {summary['胜场']}胜{summary['负场']}负")
+    header.append(f"胜率 {summary['胜率']}%")
+    lines.append(" ｜ ".join(header))
 
-    模式项 = [f"{名}{数}场" for 名, 数 in 统计["模式分布"][:3]]
-    其余 = sum(数 for _, 数 in 统计["模式分布"][3:])
-    if 其余:
-        模式项.append(f"其他{其余}场")
-    if 模式项:
-        行.append(f"模式：{'、'.join(模式项)}")
+    mode_items = [f"{name}{count}场" for name, count in summary["模式分布"][:3]]
+    rest = sum(count for _, count in summary["模式分布"][3:])
+    if rest:
+        mode_items.append(f"其他{rest}场")
+    if mode_items:
+        lines.append(f"模式：{'、'.join(mode_items)}")
 
-    英雄 = "、".join(f"{名} {数}场 {胜率}%" for 名, 数, 胜率 in 统计["常用英雄"])
-    if 英雄:
-        行.append(f"常用英雄：{英雄}")
+    heroes = "、".join(f"{name} {count}场 {rate}%" for name, count, rate in summary["常用英雄"])
+    if heroes:
+        lines.append(f"常用英雄：{heroes}")
 
-    行.append(
-        f"场均 {统计['平均击杀']}/{统计['平均死亡']}/{统计['平均助攻']}"
-        f"（击杀/死亡/助攻），KDA {统计['KDA']}，平均评分 {统计['平均评分']}，"
-        f"平均时长 {统计['平均时长分钟']}分钟"
+    lines.append(
+        f"场均 {summary['平均击杀']}/{summary['平均死亡']}/{summary['平均助攻']}"
+        f"（击杀/死亡/助攻），KDA {summary['KDA']}，平均评分 {summary['平均评分']}，"
+        f"平均时长 {summary['平均时长分钟']}分钟"
     )
 
-    if 统计["mvp次数"] or 统计.get("svp次数"):
-        荣誉 = []
+    if summary["mvp次数"] or summary.get("svp次数"):
+        honors = []
         # 场次够多时带上占比，一两次 MVP 在长样本里和短样本里含义完全不同。
-        if 统计["mvp次数"]:
-            占比 = f"（{_取整(统计['mvp次数'] / 统计['总场次'] * 100)}%）"
-            荣誉.append(f"MVP {统计['mvp次数']} 次{占比 if 统计['总场次'] >= 10 else ''}")
-        if 统计.get("svp次数"):
-            荣誉.append(f"SVP {统计['svp次数']} 次")
-        行.append("、".join(荣誉))
+        if summary["mvp次数"]:
+            share = f"（{_round1(summary['mvp次数'] / summary['总场次'] * 100)}%）"
+            honors.append(f"MVP {summary['mvp次数']} 次{share if summary['总场次'] >= 10 else ''}")
+        if summary.get("svp次数"):
+            honors.append(f"SVP {summary['svp次数']} 次")
+        lines.append("、".join(honors))
 
-    if 统计.get("走势文本"):
-        行.append(f"最近 {min(统计['总场次'], 10)} 场：{统计['走势文本']}")
+    if summary.get("走势文本"):
+        lines.append(f"最近 {min(summary['总场次'], 10)} 场：{summary['走势文本']}")
 
     # 最长连胜与当前连胜一样时就别重复报一遍，只在这种「以前也连胜过」的
     # 情况下才有单独说的价值。
-    当前连续 = max(统计["当前连胜"], 统计["当前连败"])
-    if 统计.get("最长连胜", 0) >= 3 and 统计["最长连胜"] > 当前连续:
-        行.append(f"最长连胜 {统计['最长连胜']} 场")
+    current_streak = max(summary["当前连胜"], summary["当前连败"])
+    if summary.get("最长连胜", 0) >= 3 and summary["最长连胜"] > current_streak:
+        lines.append(f"最长连胜 {summary['最长连胜']} 场")
 
-    if 统计["当前连胜"] >= 2:
-        行.append(f"当前连胜 {统计['当前连胜']} 场")
-    elif 统计["当前连败"] >= 2:
-        行.append(f"当前连败 {统计['当前连败']} 场")
+    if summary["当前连胜"] >= 2:
+        lines.append(f"当前连胜 {summary['当前连胜']} 场")
+    elif summary["当前连败"] >= 2:
+        lines.append(f"当前连败 {summary['当前连败']} 场")
 
-    奖牌 = 统计.get("奖牌") or {}
-    if 奖牌:
-        块 = [f"{等级} {奖牌[等级]} 次" for 等级 in ("金牌", "银牌", "铜牌") if 奖牌.get(等级)]
-        位置 = 统计.get("奖牌位置") or []
-        if 位置:
-            块.append(f"多在{位置[0][0]}位")
-        if 块:
-            行.append("奖牌：" + "、".join(块))
+    medals = summary.get("奖牌") or {}
+    if medals:
+        parts = [
+            f"{tier} {medals[tier]} 次" for tier in ("金牌", "银牌", "铜牌") if medals.get(tier)
+        ]
+        positions = summary.get("奖牌位置") or []
+        if positions:
+            parts.append(f"多在{positions[0][0]}位")
+        if parts:
+            lines.append("奖牌：" + "、".join(parts))
 
-    高光 = [f"{名} {数} 次" for 名, 数 in (统计.get("高光") or {}).items() if 数]
-    if 高光:
-        行.append("高光：" + "、".join(高光))
+    highlights = [
+        f"{name} {count} 次" for name, count in (summary.get("高光") or {}).items() if count
+    ]
+    if highlights:
+        lines.append("高光：" + "、".join(highlights))
 
-    评价 = [f"{名} {数} 场" for 名, 数 in (统计.get("局内评价") or [])[:4]]
-    if 评价:
-        行.append("局内评价：" + "、".join(评价))
+    comments = [f"{name} {count} 场" for name, count in (summary.get("局内评价") or [])[:4]]
+    if comments:
+        lines.append("局内评价：" + "、".join(comments))
 
-    return "\n".join(行)
+    return "\n".join(lines)
 
 
-def 对比要点(甲名: str, 甲: dict[str, Any], 乙名: str, 乙: dict[str, Any]) -> list[dict[str, str]]:
+def contrast_points(
+    name_a: str, stats_a: dict[str, Any], name_b: str, stats_b: dict[str, Any]
+) -> list[dict[str, str]]:
     """逐项比出高低。
 
     返回 `[{"项": ..., "甲": ..., "乙": ..., "优": "甲" | "乙" | "持平"}]`。
@@ -427,74 +441,76 @@ def 对比要点(甲名: str, 甲: dict[str, Any], 乙名: str, 乙: dict[str, A
     这类端水话——实测 PK 出来就是 83 对 87 这种看不出输赢的分数。每项都算清
     谁占优、双方数字多少，模型的活只剩解说，端水就没地方藏。
     """
-    要点: list[dict[str, str]] = []
+    points: list[dict[str, str]] = []
 
     # 有一方没场次就不比。空统计里各项都是 0，逐项比下来会得到一串「持平」，
     # 看着像「两人打得一样好」，其实是「没数据」。
-    if not 甲.get("总场次") or not 乙.get("总场次"):
-        return 要点
+    if not stats_a.get("总场次") or not stats_b.get("总场次"):
+        return points
 
-    def 一项(
-        标题: str,
-        甲值: float | None,
-        乙值: float | None,
+    def add_point(
+        title: str,
+        value_a: float | None,
+        value_b: float | None,
         *,
-        越小越好: bool = False,
-        单位: str = "",
-        位数: int = 1,
+        lower_is_better: bool = False,
+        unit: str = "",
+        digits: int = 1,
     ) -> None:
-        if 甲值 is None or 乙值 is None:
+        if value_a is None or value_b is None:
             return
-        模板 = f"{{:.{位数}f}}"
-        甲文 = 模板.format(甲值) + 单位
-        乙文 = 模板.format(乙值) + 单位
-        if 甲值 == 乙值:
-            优 = "持平"
+        template = f"{{:.{digits}f}}"
+        text_a = template.format(value_a) + unit
+        text_b = template.format(value_b) + unit
+        if value_a == value_b:
+            winner = "持平"
         else:
-            甲赢 = 甲值 < 乙值 if 越小越好 else 甲值 > 乙值
-            优 = "甲" if 甲赢 else "乙"
-        要点.append({"项": 标题, "甲": 甲文, "乙": 乙文, "优": 优})
+            a_wins = value_a < value_b if lower_is_better else value_a > value_b
+            winner = "甲" if a_wins else "乙"
+        points.append({"项": title, "甲": text_a, "乙": text_b, "优": winner})
 
-    一项("胜率", 甲.get("胜率"), 乙.get("胜率"), 单位="%")
-    一项("KDA", 甲.get("KDA"), 乙.get("KDA"))
-    一项("平均评分", 甲.get("平均评分"), 乙.get("平均评分"))
-    一项("MVP 次数", 甲.get("mvp次数"), 乙.get("mvp次数"), 单位=" 次", 位数=0)
-    一项("场均击杀", 甲.get("平均击杀"), 乙.get("平均击杀"))
-    一项("场均死亡", 甲.get("平均死亡"), 乙.get("平均死亡"), 越小越好=True)
-    一项(
+    add_point("胜率", stats_a.get("胜率"), stats_b.get("胜率"), unit="%")
+    add_point("KDA", stats_a.get("KDA"), stats_b.get("KDA"))
+    add_point("平均评分", stats_a.get("平均评分"), stats_b.get("平均评分"))
+    add_point("MVP 次数", stats_a.get("mvp次数"), stats_b.get("mvp次数"), unit=" 次", digits=0)
+    add_point("场均击杀", stats_a.get("平均击杀"), stats_b.get("平均击杀"))
+    add_point("场均死亡", stats_a.get("平均死亡"), stats_b.get("平均死亡"), lower_is_better=True)
+    add_point(
         "最近 10 场胜场",
-        float(sum(甲.get("最近走势") or [])),
-        float(sum(乙.get("最近走势") or [])),
-        单位=" 胜",
-        位数=0,
+        float(sum(stats_a.get("最近走势") or [])),
+        float(sum(stats_b.get("最近走势") or [])),
+        unit=" 胜",
+        digits=0,
     )
-    return 要点
+    return points
 
 
-def 对比文本(要点: list[dict[str, str]], 甲名: str, 乙名: str) -> str:
+def contrast_text(points: list[dict[str, str]], name_a: str, name_b: str) -> str:
     """把对比要点折成给模型读的文本。每一行都直接说明谁占优。"""
-    行 = []
-    for 条 in 要点:
-        if 条["优"] == "持平":
-            行.append(f"{条['项']}：持平（{甲名} {条['甲']} / {乙名} {条['乙']}）")
+    lines = []
+    for item in points:
+        if item["优"] == "持平":
+            lines.append(f"{item['项']}：持平（{name_a} {item['甲']} / {name_b} {item['乙']}）")
         else:
-            优名 = 甲名 if 条["优"] == "甲" else 乙名
-            行.append(f"{条['项']}：{优名}占优（{甲名} {条['甲']} / {乙名} {条['乙']}）")
-    return "\n".join(行)
+            winner_name = name_a if item["优"] == "甲" else name_b
+            lines.append(
+                f"{item['项']}：{winner_name}占优（{name_a} {item['甲']} / {name_b} {item['乙']}）"
+            )
+    return "\n".join(lines)
 
 
-def 占优项数(要点: list[dict[str, str]], 甲名: str, 乙名: str) -> str:
+def advantage_count(points: list[dict[str, str]], name_a: str, name_b: str) -> str:
     """「asd 5 项、老王 2 项」这样的汇总，写进提示里当参考。
 
     刻意**不**把它写成「占优多的一方必须赢」：项数是机械数出来的，而实际谁更强
     要看是哪几项——输赢判断留给模型，这里只提供事实。
     """
-    甲 = sum(1 for 条 in 要点 if 条["优"] == "甲")
-    乙 = sum(1 for 条 in 要点 if 条["优"] == "乙")
-    return f"{甲名} {甲} 项、{乙名} {乙} 项"
+    count_a = sum(1 for item in points if item["优"] == "甲")
+    count_b = sum(1 for item in points if item["优"] == "乙")
+    return f"{name_a} {count_a} 项、{name_b} {count_b} 项"
 
 
-def 抽对局结果(统计: dict[str, Any], rng: Any = None) -> str:
+def draw_outcome(summary: dict[str, Any], rng: Any = None) -> str:
     """按真实胜率抽这一局的胜负，返回「胜利」或「失败」。
 
     胜负不交给模型定：模型没有随机性，连开十局会给十次「超神带飞」，而一个
@@ -502,7 +518,7 @@ def 抽对局结果(统计: dict[str, Any], rng: Any = None) -> str:
 
     没有场次时按五成算；概率收到 0.1~0.9，免得出现「必赢」或「必输」。
     """
-    随机 = rng or random
-    胜率 = float(统计.get("胜率") or 0) if 统计.get("总场次") else 50.0
-    概率 = min(max(胜率 / 100, 0.1), 0.9)
-    return "胜利" if 随机.random() < 概率 else "失败"
+    rng_impl = rng or random
+    win_rate = float(summary.get("胜率") or 0) if summary.get("总场次") else 50.0
+    probability = min(max(win_rate / 100, 0.1), 0.9)
+    return "胜利" if rng_impl.random() < probability else "失败"

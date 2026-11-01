@@ -168,7 +168,7 @@ def test_PK_支持按昵称找对手():
     片段 = _方法源码("Main", "PK")
     assert "find_by_nickname" in 片段, "只靠 @ 定位对手，在 QQ 官方平台用不了"
     assert "_读战绩与统计" in 片段, "对手只有凭据记录，没有用户标识"
-    assert "对比要点" in 片段, "逐项对比要由代码算，交给模型它会端水"
+    assert "contrast_points" in 片段, "逐项对比要由代码算，交给模型它会端水"
 
 
 def test_绑定有微信与_qq_两条():

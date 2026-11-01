@@ -34,7 +34,7 @@ from .ainong.fallback import (
 )
 from .ainong.pk import find_opponent
 from .ainong.prompts import match_prompt, pk_prompt, review_prompt
-from .ainong.stats import 占优项数, 对比文本, 对比要点, 抽对局结果
+from .ainong.stats import advantage_count, contrast_points, contrast_text, draw_outcome
 from .ainong.storage import CredentialStore, clean_nickname
 
 # 指令组名。改这里要同时改 `_帮助文本` 的开头与 `ainong/fallback.py` 的取参函数。
@@ -595,7 +595,7 @@ class Main(Star):
             outcome = await self.context.tool_loop_agent(
                 event=event,
                 chat_provider_id=提供方,
-                prompt=match_prompt(data, 抽对局结果(统计)),
+                prompt=match_prompt(data, draw_outcome(统计)),
                 max_steps=8,
             )
         except Exception as exc:
@@ -687,12 +687,12 @@ class Main(Star):
 
         # 逐项对比在这里**算死**再交给模型解说。让模型自己比，它最省事的答案
         # 就是「各有千秋」——线上实测真出过 83 对 87 这种看不出输赢的分。
-        要点 = 对比要点(自己名, 自己统计, 对手名, 对手统计)
+        要点 = contrast_points(自己名, 自己统计, 对手名, 对手统计)
         提示 = pk_prompt(
             自己名,
             对手名,
-            对比文本(要点, 自己名, 对手名),
-            占优项数(要点, 自己名, 对手名),
+            contrast_text(要点, 自己名, 对手名),
+            advantage_count(要点, 自己名, 对手名),
             自己数据,
             对手数据,
         )
