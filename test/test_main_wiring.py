@@ -150,8 +150,8 @@ def test_PK_从消息里找对手而不是命令参数():
     所以对手必须用 `找对手` 从组件+正文里捡，不能只读 `目标`。
     """
     片段 = _方法源码("Main", "PK")
-    assert "找对手(event.get_messages()" in 片段.replace("\n", ""), (
-        "对手要用 找对手 从消息里捡，别只读命令参数"
+    assert "find_opponent(event.get_messages()" in 片段.replace("\n", ""), (
+        "对手要用 find_opponent 从消息里捡，别只读命令参数"
     )
     assert "get_self_id" in _方法源码("Main", "_机器人标识"), (
         "要把机器人自己的标识排掉，否则「@机器人 PK @某人」会拿机器人当对手"
@@ -285,7 +285,7 @@ class Test有没有数据靠返回值判断:
 
     def test_没有场次时统计字典是_None(self):
         片段 = _方法源码("Main", "_读战绩与统计")
-        assert "return (文本, None)" in 片段
+        assert "return (text, None)" in 片段
         assert "return (f'读取战绩失败：{exc}', None)" in 片段
 
     def test_锐评看统计字典而不是文本(self):
@@ -409,10 +409,10 @@ class Test源码卫生:
     def test_没有漏f前缀的字符串(self):
         占位 = re.compile(r"\{[^{}\n]{1,40}\}")
         漏 = [
-            (节点.lineno, 命中.group(0))
+            (节点.lineno, hit.group(0))
             for 节点 in ast.walk(树)
             if isinstance(节点, ast.Constant) and isinstance(节点.value, str)
-            for 命中 in 占位.finditer(节点.value)
+            for hit in 占位.finditer(节点.value)
         ]
         assert not 漏, f"这些字符串里的占位符不会被替换（漏了 f 前缀）：{漏}"
 

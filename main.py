@@ -32,7 +32,7 @@ from .ainong.fallback import (
     miss_hint,
     starts_with_group,
 )
-from .ainong.pk import 找对手
+from .ainong.pk import find_opponent
 from .ainong.prompts import PK提示, 开一局提示, 锐评提示
 from .ainong.stats import 占优项数, 对比文本, 对比要点, 抽对局结果
 from .ainong.storage import CredentialStore, clean_nickname
@@ -132,19 +132,19 @@ class _落空兜底(CustomFilter):
     """
 
     def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
-        文本 = getattr(event, "message_str", "") or ""
+        text = getattr(event, "message_str", "") or ""
         # 这条过滤器对**每一条消息**都会跑（CommandGroupFilter 先跑
         # custom_filter_ok 再检查组名），所以第一件事是判断关不关我事。
-        if not starts_with_group(文本, _组名):
+        if not starts_with_group(text, _组名):
             return True
-        if is_bare_command(文本, _组名):
+        if is_bare_command(text, _组名):
             # 只发了「/爱农」：回帮助。交给框架会甩一串「参数不足」加各指令的
             # docstring，用户看到的是内部说明，不是能发什么。
             event.set_result(MessageEventResult().message(_帮助文本))
             event.stop_event()
             return True
-        if is_command_miss(文本, _组名):
-            event.set_result(MessageEventResult().message(miss_hint(leftover_arg(文本, _组名))))
+        if is_command_miss(text, _组名):
+            event.set_result(MessageEventResult().message(miss_hint(leftover_arg(text, _组名))))
             event.stop_event()
         return True
 
@@ -373,7 +373,7 @@ class Main(Star):
         if 会话 is not None:
             await 会话.关闭()
 
-    async def _通知(self, 用户: str, 文本: str) -> None:
+    async def _通知(self, 用户: str, text: str) -> None:
         """扫码完成后告诉用户结果。
 
         两条路，按可靠性排：
@@ -389,11 +389,11 @@ class Main(Star):
         from astrbot.api.message_components import Plain
         from astrbot.core.message.message_event_result import MessageChain
 
-        await self._发消息(用户, MessageChain(chain=[Plain(文本)]))
+        await self._发消息(用户, MessageChain(chain=[Plain(text)]))
 
-    async def _通知图片(self, 用户: str, 图片: str, 文本: str) -> None:
+    async def _通知图片(self, 用户: str, 图片: str, text: str) -> None:
         """推一张新二维码。QQ 的码两分钟就过期，换码必须真的发出去。"""
-        结果 = MessageEventResult().message(文本).base64_image(图片)
+        结果 = MessageEventResult().message(text).base64_image(图片)
         await self._发消息(用户, 结果)
 
     async def _发消息(self, 用户: str, 消息: Any) -> None:
@@ -525,8 +525,8 @@ class Main(Star):
     @爱农.command("战绩")
     async def 战绩(self, event: AstrMessageEvent):
         """当前角色的近期战绩摘要。"""
-        文本, _ = await self._读战绩(event.get_sender_id())
-        yield event.plain_result(文本)
+        text, _ = await self._读战绩(event.get_sender_id())
+        yield event.plain_result(text)
 
     @llm_tool(name="get_king_of_glory_profile")
     async def 查询玩家画像(self, event: AstrMessageEvent) -> str:
@@ -536,8 +536,8 @@ class Main(Star):
             段位、常用英雄与位置、近期胜率与评分等统计结果。玩家关闭了
             战绩展示时返回说明文字。
         """
-        文本, _ = await self._读战绩(event.get_sender_id())
-        return 文本
+        text, _ = await self._读战绩(event.get_sender_id())
+        return text
 
     @爱农.command("锐评")
     async def 锐评(self, event: AstrMessageEvent):
@@ -617,18 +617,18 @@ class Main(Star):
         查对手战绩走「记录」而不是「用户标识」：凭据里本来就够用，老的绑定
         记录也没存过标识。
         """
-        自己 = event.get_sender_id()
-        自己记录 = self._凭据.read(自己)
+        me = event.get_sender_id()
+        自己记录 = self._凭据.read(me)
         if 自己记录 is None:
             yield event.plain_result("还没绑定，先发 /爱农 绑定微信 或 绑定QQ。")
             return
 
         参数 = str(目标 or "").strip()
-        对手 = 找对手(
+        对手 = find_opponent(
             event.get_messages(),
             f"{参数} {getattr(event, 'message_str', '') or ''}",
-            自己=自己,
-            机器人=self._机器人标识(event),
+            me=me,
+            bot_id=self._机器人标识(event),
         )
         对手记录 = self._凭据.read(对手) if 对手 else None
 
@@ -636,14 +636,16 @@ class Main(Star):
         if 对手记录 is None and 参数:
             匹配 = self._凭据.find_by_nickname(参数)
             if len(匹配) > 1:
-                候选 = "\n".join(f"· {记录.get('昵称') or '（没设名字）'}" for 记录 in 匹配)
-                yield event.plain_result(f"有 {len(匹配)} 个人叫「{参数}」，写完整一点：\n{候选}")
+                candidate = "\n".join(f"· {记录.get('昵称') or '（没设名字）'}" for 记录 in 匹配)
+                yield event.plain_result(
+                    f"有 {len(匹配)} 个人叫「{参数}」，写完整一点：\n{candidate}"
+                )
                 return
             if 匹配:
                 对手记录 = 匹配[0]
                 对手 = str(匹配[0].get("用户") or "") or 对手
 
-        自己记录 = self._凭据.read(自己)
+        自己记录 = self._凭据.read(me)
         if 对手记录 is not None and self._同一个账号(自己记录, 对手记录):
             yield event.plain_result("跟你是同一个营地账号，比不了。")
             return
@@ -654,14 +656,14 @@ class Main(Star):
             logger.info(
                 "[ainong] PK 找不到对手：参数=%r 组件=%r 正文=%r 自己=%r",
                 参数,
-                [getattr(组件, "qq", None) for 组件 in event.get_messages() or []],
+                [getattr(component, "qq", None) for component in event.get_messages() or []],
                 str(getattr(event, "message_str", "") or ""),
-                自己,
+                me,
             )
             yield event.plain_result(_PK用法)
             return
 
-        自己数据, 自己统计 = await self._读战绩与统计(自己记录, 标签=自己)
+        自己数据, 自己统计 = await self._读战绩与统计(自己记录, 标签=me)
         if 自己统计 is None:
             yield event.plain_result(自己数据)
             return
@@ -712,9 +714,9 @@ class Main(Star):
         yield event.plain_result(结果.completion_text or "模型没有返回内容。")
 
     @staticmethod
-    def _显示名(候选: str, 兜底: str) -> str:
+    def _显示名(candidate: str, 兜底: str) -> str:
         # 老记录可能是净化之前存的，念之前再洗一次。
-        return clean_nickname(候选) or 兜底
+        return clean_nickname(candidate) or 兜底
 
     @staticmethod
     def _机器人标识(event: AstrMessageEvent) -> str:
@@ -748,15 +750,15 @@ class Main(Star):
         async with 营地传输() as 传输:
             传输.绑定账号(**{k: 记录[k] for k in ("营地ID", "令牌", "对称密钥")})
             try:
-                文本, 统计 = await 读战绩数据(传输, 记录.get("角色ID") or "")
+                text, 统计 = await 读战绩数据(传输, 记录.get("角色ID") or "")
             except Exception as exc:
                 谁 = 标签 or 记录.get("营地ID")
                 logger.warning(f"[ainong] 读战绩失败（{谁}）：{type(exc).__name__}: {exc}")
                 return f"读取战绩失败：{exc}", None
 
         if not 统计.get("总场次"):
-            return 文本, None
-        return 文本, 统计
+            return text, None
+        return text, 统计
 
     @staticmethod
     def _同一个账号(甲: dict[str, Any] | None, 乙: dict[str, Any] | None) -> bool:
