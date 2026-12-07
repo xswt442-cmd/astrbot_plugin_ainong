@@ -4,9 +4,9 @@
 落到默认分类里，而那要等市场索引刷新才看得到，本地和 CI 里都没有任何提示。
 所以在这里校验。
 
-分类的合法取值来自市场自己那套（ AstrBot Cloud 的分类枚举），从已上架的
-两千多个插件反推出来的。九个中文分类：其他、工具、娱乐、三方集成、生活、
-长期记忆、知识库库、AI 增强、语音。
+分类的合法取值来自 AstrBot v4.30 开发文档里的「推荐的插件市场分类」。
+v4.30 起 category 用英文 ID 而不是中文显示名，填错市场不会报错，
+只是归到「其他」或者显示 [MISSING]，所以必须在这里拦住。
 """
 
 from __future__ import annotations
@@ -21,15 +21,16 @@ METADATA_PATH = REPO_ROOT / "metadata.yaml"
 # 市场自己用的分类枚举。填错的话市场不报错，只是归到「其他」或者显示
 # [MISSING]，所以必须在这里拦。
 valid_categories = {
-    "其他",
-    "工具",
-    "娱乐",
-    "三方集成",
-    "生活",
-    "长期记忆",
-    "知识库",
-    "AI 增强",
-    "语音",
+    "utility",
+    "ai_context",
+    "entertainment",
+    "game",
+    "media",
+    "productivity",
+    "integration",
+    "platform_adapter",
+    "provider_adapter",
+    "other",
 }
 
 
