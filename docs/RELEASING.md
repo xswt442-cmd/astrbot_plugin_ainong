@@ -25,7 +25,8 @@ v0.1.3 就只推了标签，Releases 页面停在 v0.1.1。
   两条约定：
 
   - **文件名必须是 `logo.png`。** 这由 AstrBot 硬编码（`star_manager.py` 里的
-    `logo_fname`），改名就不显示。本地装插件和市场上架走的是两套逻辑，但
+    `logo_fname`），改名就不显示。高清定稿位于 `logo/square-bg/`，根文件由
+    `ainong-logo-256.png` 生成，高清目录不会进入 `git archive`。本地装插件和市场上架走的是两套逻辑，但
     文件名要求一样。
   - **发版必须合到 `main`。** 平台从 GitHub 仓库取包，`dev` 分支上的东西
     不会被打进 zip。

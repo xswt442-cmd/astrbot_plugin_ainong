@@ -14,7 +14,7 @@
 - 数据落在 `data/plugin_data/ainong/`，不写插件目录。
 - 凭据不进日志、不进异常消息、不进提交。解绑时删除文件。
 - `__init__` 的 `config` 必须是可省参数（`AstrBotConfig | None = None`）。AstrBot 只在读到配置项时传入，声明为必需参数会使插件无法加载。
-- 图标必须是根目录 `logo.png`，文件名与位置由 AstrBot 硬编码（`star_manager.py` 的 `logo_fname`）。WebUI 通过 300 秒有效的文件 token 拉图，体积过大会反复重传。改图标改 `logo.png`，不另建目录。
+- 图标必须是根目录 `logo.png`，文件名与位置由 AstrBot 硬编码（`star_manager.py` 的 `logo_fname`）。WebUI 通过 300 秒有效的文件 token 拉图，体积过大会反复重传。`logo.png` 是由 `logo/square-bg/ainong-logo-256.png` 生成的 256px 兼容文件；高清定稿保存在 `logo/`，发布包通过 `.gitattributes` 排除该目录。
 
 ## 结构
 

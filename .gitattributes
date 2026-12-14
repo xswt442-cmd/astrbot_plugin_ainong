@@ -42,3 +42,4 @@ test/           export-ignore
 ainong/verify/  export-ignore
 .github/        export-ignore
 uv.lock         export-ignore
+logo/**         export-ignore
